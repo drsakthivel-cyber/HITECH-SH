@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: hit-attendance
+    name: attendance-hit
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
