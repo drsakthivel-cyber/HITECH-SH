@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>End Semester Analysis — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+  header h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.2px;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:1180px;margin:0 auto;padding:22px 18px 60px;}
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:20px 22px;margin-bottom:18px;}
+  .card h2{margin:0 0 14px;font-size:15px;color:var(--navy);font-weight:700;}
+  .card h3{margin:18px 0 10px;font-size:13px;color:var(--navy);font-weight:700;text-transform:uppercase;letter-spacing:.4px;}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;}
+  .field{display:flex;flex-direction:column;gap:5px;min-width:170px;}
+  .field label{font-size:12px;color:var(--grey);font-weight:600;}
+  select,input[type=text],input[type=file]{padding:9px 10px;border:1px solid var(--border);border-radius:6px;font-size:13.5px;background:#fff;}
+  button{background:var(--navy);color:#fff;border:none;padding:10px 18px;border-radius:6px;font-size:13.5px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button.secondary:hover{background:#EEF0F6;}
+  button:disabled{opacity:.5;cursor:not-allowed;}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px;}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--border);text-align:left;}
+  th{background:var(--grey-bg);color:var(--navy);font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;}
+  tr:hover td{background:#FAFAF7;}
+  .pill{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;}
+  .pill.pass{background:var(--good-bg);color:var(--good);}
+  .pill.fail{background:var(--bad-bg);color:var(--bad);}
+  .stats{display:flex;gap:14px;flex-wrap:wrap;margin-top:4px;}
+  .stat{flex:1;min-width:130px;background:var(--grey-bg);border-radius:8px;padding:14px 16px;}
+  .stat .num{font-size:24px;font-weight:800;color:var(--navy);}
+  .stat.good .num{color:var(--good);} .stat.bad .num{color:var(--bad);}
+  .stat .lbl{font-size:11.5px;color:var(--grey);font-weight:600;text-transform:uppercase;letter-spacing:.3px;margin-top:2px;}
+  .msg{padding:11px 14px;border-radius:7px;font-size:13px;margin-top:12px;}
+  .msg.ok{background:var(--good-bg);color:var(--good);}
+  .msg.err{background:var(--bad-bg);color:var(--bad);}
+  .msg.warn{background:#FFF6E5;color:#8A6100;}
+  .muted{color:var(--grey);font-size:13px;}
+  .rank{font-weight:700;color:var(--gold);width:28px;}
+  #resultsArea, #compareArea{display:none;}
+  .toolbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px;}
+  .badge{background:var(--navy);color:#fff;border-radius:5px;padding:2px 8px;font-size:11px;font-weight:700;}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>End Semester Analysis</h1>
+    <div class="sub">Hindusthan Institute of Technology</div>
+  </div>
+  <a class="back" href="/app">&larr; Back to Dashboard</a>
+</header>
+
+<main>
+
+  <div class="card" id="uploadCard">
+    <h2>Upload University Result (PDF)</h2>
+    <div class="muted" style="margin-bottom:12px;">
+      Upload the consolidated end-semester grade sheet PDF (Register Number / Name / subject-wise grade columns) for a section.
+    </div>
+    <div class="row">
+      <div class="field">
+        <label>Section</label>
+        <select id="uploadSection"></select>
+      </div>
+      <div class="field" style="min-width:240px;">
+        <label>Exam Label</label>
+        <input type="text" id="uploadExam" placeholder="e.g. Semester II - Apr 2026">
+      </div>
+      <div class="field">
+        <label>Result PDF</label>
+        <input type="file" id="uploadFile" accept="application/pdf">
+      </div>
+      <button id="uploadBtn">Upload &amp; Parse</button>
+    </div>
+    <div id="uploadMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>View Results</h2>
+    <div class="row">
+      <div class="field">
+        <label>Section</label>
+        <select id="viewSection"></select>
+      </div>
+      <div class="field" style="min-width:220px;">
+        <label>Uploaded Exam</label>
+        <select id="viewExam"><option value="">— select —</option></select>
+      </div>
+      <button id="loadBtn" class="secondary">Load Analysis</button>
+      <button id="exportBtn" class="secondary" disabled>Export Excel</button>
+      <button id="deleteBtn" class="secondary" disabled style="border-color:var(--bad);color:var(--bad);">Delete</button>
+    </div>
+    <div id="viewMsg"></div>
+  </div>
+
+  <div id="resultsArea">
+
+    <div class="card">
+      <h2>Summary</h2>
+      <div class="stats">
+        <div class="stat"><div class="num" id="statTotal">-</div><div class="lbl">Students</div></div>
+        <div class="stat good"><div class="num" id="statPass">-</div><div class="lbl">Passed (all subjects)</div></div>
+        <div class="stat bad"><div class="num" id="statArrear">-</div><div class="lbl">With Arrears</div></div>
+        <div class="stat"><div class="num" id="statPct">-</div><div class="lbl">Pass %</div></div>
+      </div>
+      <div id="unmatchedNote" class="msg warn" style="display:none;"></div>
+    </div>
+
+    <div class="card">
+      <h3>Toppers</h3>
+      <table>
+        <thead><tr><th>Rank</th><th>Register No.</th><th>Name</th><th>GPA</th></tr></thead>
+        <tbody id="toppersBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Subject-wise Performance</h3>
+      <table>
+        <thead><tr><th>Subject Code</th><th>Appeared</th><th>Passed</th><th>Failed</th><th>Pass %</th><th>Avg. Grade Point</th></tr></thead>
+        <tbody id="subjectBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Arrear List <span class="badge" id="arrearCount">0</span></h3>
+      <table>
+        <thead><tr><th>Register No.</th><th>Name</th><th>Arrear Subjects</th><th>Count</th></tr></thead>
+        <tbody id="arrearBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Compare with Internal (CA) Marks</h2>
+      <div class="muted" style="margin-bottom:10px;">
+        Compares end-semester result against a CA exam already entered for this section, matched by subject code.
+        Only subjects whose code matches in both places can be compared.
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>CA Exam</label>
+          <select id="caExam"></select>
+        </div>
+        <button id="compareBtn" class="secondary">Compare</button>
+      </div>
+      <div id="compareArea">
+        <div id="compareNote" class="msg warn" style="display:none;"></div>
+        <table style="margin-top:12px;">
+          <thead><tr><th>Register No.</th><th>Name</th><th>Subject</th><th>CA Result</th><th>End-Sem Result</th></tr></thead>
+          <tbody id="compareBody"></tbody>
+        </table>
+        <div id="compareEmpty" class="muted" style="display:none;margin-top:8px;">No mismatches found between CA and end-semester results for the matched subjects.</div>
+      </div>
+    </div>
+
+  </div>
+
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let CURRENT = { section: "", exam: "" };
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(data.error || ("Request failed (" + r.status + ")"));
+  return data;
+}
+
+function msg(el, text, cls) {
+  el.innerHTML = text ? `<div class="msg ${cls}">${text}</div>` : "";
+}
+
+async function loadSections() {
+  const sections = await api("/api/config").then(c => c.sections || []).catch(() => []);
+  let list = sections;
+  if (!list.length) list = await api("/api/sections").catch(() => []);
+  for (const sel of [$("uploadSection"), $("viewSection")]) {
+    sel.innerHTML = list.map(s => `<option value="${s}">${s}</option>`).join("");
+  }
+}
+
+async function loadExamsForSection(section, targetSelect) {
+  const all = await api("/api/endsem/list").catch(() => []);
+  const matching = all.filter(x => x.section === section);
+  targetSelect.innerHTML = '<option value="">— select —</option>' +
+    matching.map(x => `<option value="${encodeURIComponent(x.exam)}">${x.exam} (${x.student_count} students)</option>`).join("");
+}
+
+$("viewSection").addEventListener("change", () => loadExamsForSection($("viewSection").value, $("viewExam")));
+
+$("uploadBtn").addEventListener("click", async () => {
+  const section = $("uploadSection").value;
+  const exam = $("uploadExam").value.trim();
+  const file = $("uploadFile").files[0];
+  const msgEl = $("uploadMsg");
+  msg(msgEl, "", "");
+  if (!section || !exam || !file) {
+    msg(msgEl, "Please choose a section, enter an exam label, and select a PDF file.", "err");
+    return;
+  }
+  const fd = new FormData();
+  fd.append("section", section);
+  fd.append("exam", exam);
+  fd.append("file", file);
+  $("uploadBtn").disabled = true;
+  $("uploadBtn").textContent = "Uploading...";
+  try {
+    const res = await api("/api/endsem/upload", { method: "POST", body: fd });
+    let text = `Parsed ${res.students_found} students across ${res.subjects_found} subjects.`;
+    if (res.unmatched) text += ` ${res.unmatched} register number(s) did not match an existing student in this section.`;
+    msg(msgEl, text, res.unmatched ? "warn" : "ok");
+    if (res.warnings && res.warnings.length) {
+      msg(msgEl, text + "<br>" + res.warnings.map(w => "• " + w).join("<br>"), "warn");
+    }
+    $("uploadFile").value = "";
+    if ($("viewSection").value === section) await loadExamsForSection(section, $("viewExam"));
+  } catch (e) {
+    msg(msgEl, e.message, "err");
+  } finally {
+    $("uploadBtn").disabled = false;
+    $("uploadBtn").textContent = "Upload & Parse";
+  }
+});
+
+$("loadBtn").addEventListener("click", async () => {
+  const section = $("viewSection").value;
+  const exam = $("viewExam").value ? decodeURIComponent($("viewExam").value) : "";
+  const msgEl = $("viewMsg");
+  msg(msgEl, "", "");
+  if (!section || !exam) { msg(msgEl, "Select a section and an uploaded exam first.", "err"); return; }
+  try {
+    const a = await api(`/api/endsem/analysis?section=${encodeURIComponent(section)}&exam=${encodeURIComponent(exam)}`);
+    CURRENT = { section, exam };
+    renderAnalysis(a);
+    $("resultsArea").style.display = "block";
+    $("exportBtn").disabled = false;
+    $("deleteBtn").disabled = false;
+    await loadCaExams(section);
+    $("compareArea").style.display = "none";
+  } catch (e) {
+    msg(msgEl, e.message, "err");
+    $("resultsArea").style.display = "none";
+  }
+});
+
+function renderAnalysis(a) {
+  $("statTotal").textContent = a.total_students;
+  $("statPass").textContent = a.pass_count;
+  $("statArrear").textContent = a.arrear_count;
+  $("statPct").textContent = a.pass_pct + "%";
+
+  const un = $("unmatchedNote");
+  if (a.unmatched_rolls && a.unmatched_rolls.length) {
+    un.style.display = "block";
+    un.textContent = `${a.unmatched_rolls.length} register number(s) from the PDF did not match a student already in this section's roster (name/roll may differ, or the student hasn't been added yet). They're still included in the analysis above.`;
+  } else {
+    un.style.display = "none";
+  }
+
+  $("toppersBody").innerHTML = a.toppers.map(t =>
+    `<tr><td class="rank">#${t.rank}</td><td>${t.roll}</td><td>${t.name}</td><td><b>${t.gpa}</b></td></tr>`
+  ).join("") || '<tr><td colspan="4" class="muted">No data.</td></tr>';
+
+  $("subjectBody").innerHTML = a.subject_summary.map(s =>
+    `<tr><td><b>${s.code}</b></td><td>${s.appeared}</td><td>${s.passed}</td><td>${s.failed}</td>
+     <td><span class="pill ${s.pass_pct >= 50 ? "pass" : "fail"}">${s.pass_pct}%</span></td>
+     <td>${s.avg_grade_point}</td></tr>`
+  ).join("") || '<tr><td colspan="6" class="muted">No data.</td></tr>';
+
+  $("arrearCount").textContent = a.arrear_list.length;
+  $("arrearBody").innerHTML = a.arrear_list.map(s =>
+    `<tr><td>${s.roll}</td><td>${s.name}</td><td>${s.arrears.join(", ")}</td><td><span class="pill fail">${s.arrear_count}</span></td></tr>`
+  ).join("") || '<tr><td colspan="4" class="muted">No arrears — full section clear.</td></tr>';
+}
+
+async function loadCaExams(section) {
+  const cfg = await api("/api/config").catch(() => ({}));
+  const exams = cfg.exams || ["CA1", "CA2", "CA3", "Model"];
+  $("caExam").innerHTML = exams.map(e => `<option value="${e}">${e}</option>`).join("");
+}
+
+$("compareBtn").addEventListener("click", async () => {
+  if (!CURRENT.section || !CURRENT.exam) return;
+  const caExam = $("caExam").value;
+  try {
+    const res = await api(`/api/endsem/compare?section=${encodeURIComponent(CURRENT.section)}&exam=${encodeURIComponent(CURRENT.exam)}&ca_exam=${encodeURIComponent(caExam)}`);
+    $("compareArea").style.display = "block";
+    const note = $("compareNote");
+    if (res.note) {
+      note.style.display = "block"; note.textContent = res.note;
+      $("compareBody").innerHTML = ""; $("compareEmpty").style.display = "none";
+      return;
+    }
+    note.style.display = "none";
+    if (!res.mismatches.length) {
+      $("compareBody").innerHTML = "";
+      $("compareEmpty").style.display = "block";
+    } else {
+      $("compareEmpty").style.display = "none";
+      $("compareBody").innerHTML = res.mismatches.map(m =>
+        `<tr><td>${m.roll}</td><td>${m.name}</td><td><b>${m.subject}</b></td>
+         <td><span class="pill ${m.ca_status === "Pass" ? "pass" : "fail"}">${m.ca_status} (${m.ca_total})</span></td>
+         <td><span class="pill ${m.endsem_status === "Pass" ? "pass" : "fail"}">${m.endsem_status} (${m.endsem_grade})</span></td></tr>`
+      ).join("");
+    }
+  } catch (e) {
+    msg($("viewMsg"), e.message, "err");
+  }
+});
+
+$("exportBtn").addEventListener("click", () => {
+  if (!CURRENT.section || !CURRENT.exam) return;
+  window.location = `/api/endsem/export?section=${encodeURIComponent(CURRENT.section)}&exam=${encodeURIComponent(CURRENT.exam)}`;
+});
+
+$("deleteBtn").addEventListener("click", async () => {
+  if (!CURRENT.section || !CURRENT.exam) return;
+  if (!confirm(`Delete the uploaded result for ${CURRENT.section} — ${CURRENT.exam}? This cannot be undone.`)) return;
+  try {
+    await api(`/api/endsem?section=${encodeURIComponent(CURRENT.section)}&exam=${encodeURIComponent(CURRENT.exam)}`, { method: "DELETE" });
+    $("resultsArea").style.display = "none";
+    $("exportBtn").disabled = true;
+    $("deleteBtn").disabled = true;
+    await loadExamsForSection(CURRENT.section, $("viewExam"));
+    msg($("viewMsg"), "Deleted.", "ok");
+  } catch (e) {
+    msg($("viewMsg"), e.message, "err");
+  }
+});
+
+(async function init() {
+  const me = await api("/api/auth/me").catch(() => ({ loggedIn: false }));
+  if (!me.loggedIn) {
+    window.location = "/login";
+    return;
+  }
+  if (me.role !== "admin") {
+    $("uploadCard").innerHTML = '<div class="muted">Only admin accounts can upload end-semester results. You can still view and export existing results below.</div>';
+  }
+  await loadSections();
+  if ($("viewSection").value) await loadExamsForSection($("viewSection").value, $("viewExam"));
+})();
+if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}
+</script>
+</body>
+</html>

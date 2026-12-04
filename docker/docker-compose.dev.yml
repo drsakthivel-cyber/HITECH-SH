@@ -1,0 +1,31 @@
+# Dev-mode override — layers on top of docker-compose.yml.
+#
+# What this changes vs. the base file:
+#   - Mounts your actual server.py and public/ folder straight into the
+#     running container, instead of baking a fixed copy into the image.
+#     Edit a file on your PC (by hand, or with an AI coding tool like
+#     Claude Code) and the change is live immediately — no rebuild, no
+#     restart needed for most changes.
+#   - Turns on Flask's debug mode (FLASK_DEBUG=1), which auto-reloads the
+#     server when a .py file changes, and — importantly — shows the FULL
+#     error traceback in the browser instead of the generic
+#     "Internal Server Error" page. Use this whenever you're chasing down
+#     an error; it'll tell you exactly which line failed and why.
+#
+# Usage (run from inside this docker/ folder):
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#
+# Switch back to normal (production-safe, no live tracebacks) with:
+#   docker compose up -d --build
+#
+# NEVER run the dev override on a real department server exposed beyond your
+# own machine — full tracebacks in the browser can leak internal details.
+# It's for your own machine while you're actively making changes.
+
+services:
+  web:
+    environment:
+      FLASK_DEBUG: "1"
+    volumes:
+      - ../server.py:/app/server.py
+      - ../public:/app/public

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>HIT Attendance &amp; Marks System — Login</title>
+<style>
+  *{box-sizing:border-box;}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+       background:linear-gradient(135deg,#16213E,#1F2C50);
+       font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;padding:20px;}
+  .card{background:#fff;border-radius:14px;padding:36px 34px;width:100%;max-width:380px;box-shadow:0 20px 50px rgba(0,0,0,.25);}
+  .brand-mark{width:56px;height:56px;border-radius:14px;background:linear-gradient(135deg,#C9973A,#F0C060);
+       display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900;color:#16213E;margin:0 auto 14px;}
+  h1{font-size:17px;text-align:center;color:#16213E;margin:0 0 2px;font-weight:800;}
+  .sub{text-align:center;color:#6B7280;font-size:12.5px;margin:0 0 4px;}
+  .place{text-align:center;color:#9CA3AF;font-size:11.5px;margin:0 0 24px;}
+  .tabs{display:flex;gap:6px;background:#F3F4F6;padding:4px;border-radius:9px;margin-bottom:22px;}
+  .tabs button{flex:1;padding:9px;border:none;background:none;border-radius:6px;font-size:13px;font-weight:700;color:#6B7280;cursor:pointer;}
+  .tabs button.on{background:#fff;color:#16213E;box-shadow:0 1px 3px rgba(0,0,0,.1);}
+  .field{margin-bottom:15px;}
+  .field label{display:block;font-size:12.5px;font-weight:700;color:#374151;margin-bottom:5px;}
+  .field input{width:100%;padding:10px 12px;border:1px solid #E5E7EB;border-radius:8px;font-size:14px;}
+  .field input:focus{outline:none;border-color:#C9973A;box-shadow:0 0 0 3px rgba(201,151,58,.15);}
+  button.submit{width:100%;padding:11px;border:none;border-radius:8px;background:#16213E;color:#fff;font-size:14px;font-weight:700;cursor:pointer;margin-top:6px;}
+  button.submit:hover{background:#1F2C50;}
+  button.submit:disabled{opacity:.6;cursor:not-allowed;}
+  .msg{padding:10px 12px;border-radius:7px;font-size:12.5px;margin-bottom:14px;}
+  .msg.error{background:#FEE2E2;color:#B23A48;}
+  .msg.success{background:#DCFCE7;color:#1E7A52;}
+  .hint{text-align:center;font-size:11.5px;color:#9CA3AF;margin-top:18px;line-height:1.6;}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="brand-mark">HIT</div>
+  <h1>Hindusthan Institute of Technology</h1>
+  <p class="sub">Attendance &amp; Marks System</p>
+  <p class="place">Coimbatore</p>
+
+  <div class="tabs">
+    <button id="tabAdmin" class="on">Admin / Staff</button>
+  </div>
+
+  <div id="msgBox"></div>
+
+  <form id="loginForm">
+    <div class="field">
+      <label>Username</label>
+      <input type="text" id="username" autocomplete="username" required autofocus>
+    </div>
+    <div class="field">
+      <label>Password</label>
+      <input type="password" id="password" autocomplete="current-password" required>
+    </div>
+    <button type="submit" class="submit" id="submitBtn">Sign In</button>
+  </form>
+
+  <p class="hint">
+    Default credentials — change these after first login:<br>
+    Admin &nbsp;→&nbsp; admin / admin123<br>
+    Staff &nbsp;→&nbsp; staff1 / staff123
+  </p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function showMsg(text, cls) {
+  $("msgBox").innerHTML = text ? `<div class="msg ${cls}">${text}</div>` : "";
+}
+
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showMsg("", "");
+  const username = $("username").value.trim();
+  const password = $("password").value;
+  if (!username || !password) {
+    showMsg("Enter both username and password.", "error");
+    return;
+  }
+  $("submitBtn").disabled = true;
+  $("submitBtn").textContent = "Signing in…";
+  try {
+    const r = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      showMsg(data.error || "Login failed.", "error");
+      $("submitBtn").disabled = false;
+      $("submitBtn").textContent = "Sign In";
+      return;
+    }
+    showMsg("Signed in — redirecting…", "success");
+    window.location = "/app";
+  } catch (err) {
+    showMsg("Could not reach the server. Check your connection and try again.", "error");
+    $("submitBtn").disabled = false;
+    $("submitBtn").textContent = "Sign In";
+  }
+});
+if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}
+</script>
+</body>
+</html>

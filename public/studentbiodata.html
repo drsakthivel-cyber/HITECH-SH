@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>Student Profile Report — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+  header h1{font-size:17px;margin:0;font-weight:600;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:900px;margin:0 auto;padding:22px 18px 60px;}
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:20px 22px;margin-bottom:18px;}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}
+  input[type=text],input[type=date]{padding:9px 11px;border:1px solid var(--border);border-radius:6px;font-size:13.5px;}
+  #rollInput{flex:1;min-width:220px;}
+  .date-field{display:flex;flex-direction:column;gap:3px;}
+  .date-field label{font-size:11px;color:var(--grey);font-weight:600;}
+  button{background:var(--navy);color:#fff;border:none;padding:10px 18px;border-radius:6px;font-size:13.5px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button:disabled{opacity:.5;cursor:not-allowed;}
+  .msg{padding:10px 13px;border-radius:7px;font-size:13px;margin-top:12px;}
+  .msg.ok{background:var(--good-bg);color:var(--good);}
+  .msg.err{background:var(--bad-bg);color:var(--bad);}
+  .msg.warn{background:#FFF6E5;color:#8A6100;}
+  .muted{color:var(--grey);font-size:13px;}
+
+  /* ── Biodata sheet — sized to A4 on screen too, so what you see is what prints ── */
+  #sheetWrap{display:none;}
+  #sheetPage{
+    background:#fff;border:1px solid var(--border);
+    width:210mm; min-height:297mm; margin:0 auto;
+    padding:12mm 14mm; box-shadow:0 2px 10px rgba(0,0,0,.06);
+    font-size:11px; line-height:1.35;
+  }
+  .sheet-head{display:flex;align-items:center;gap:12px;border-bottom:2px solid var(--navy);padding-bottom:8px;margin-bottom:10px;}
+  .sheet-head img.logo{height:42px;width:42px;object-fit:contain;}
+  .sheet-head .titles{flex:1;text-align:center;}
+  .sheet-head .titles h2{margin:0;font-size:15px;color:var(--navy);letter-spacing:.2px;}
+  .sheet-head .titles p{margin:2px 0 0;font-size:10px;color:var(--grey);}
+  .sheet-head .titles .doc-title{margin-top:4px;font-size:11px;font-weight:700;color:var(--gold);text-transform:uppercase;letter-spacing:.5px;}
+
+  .bio-top{display:flex;gap:14px;margin-bottom:12px;}
+  .bio-photo{width:80px;height:100px;border:1.5px solid var(--border);border-radius:5px;overflow:hidden;flex-shrink:0;background:var(--grey-bg);display:flex;align-items:center;justify-content:center;font-size:9px;color:var(--grey);text-align:center;}
+  .bio-photo img{width:100%;height:100%;object-fit:cover;}
+  .bio-id{flex:1;}
+  .bio-id .name{font-size:15px;font-weight:800;color:var(--navy);margin:0 0 2px;}
+  .bio-id .roll{font-size:11.5px;color:var(--grey);font-weight:600;margin:0 0 6px;}
+  .bio-id .tags{display:flex;gap:6px;flex-wrap:wrap;}
+  .tag{background:var(--grey-bg);color:var(--navy);font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;}
+
+  .attend-box{display:flex;gap:6px;margin-top:8px;}
+  .attend-stat{background:var(--grey-bg);border-radius:5px;padding:5px 9px;text-align:center;min-width:58px;}
+  .attend-stat .n{font-size:13px;font-weight:800;color:var(--navy);}
+  .attend-stat.pct-good .n{color:var(--good);}
+  .attend-stat.pct-bad .n{color:var(--bad);}
+  .attend-stat .l{font-size:8px;color:var(--grey);font-weight:700;text-transform:uppercase;}
+
+  .bio-section{margin-bottom:9px;}
+  .bio-section h3{font-size:9.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--gold);border-bottom:1px solid var(--border);padding-bottom:3px;margin:0 0 6px;}
+  .bio-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px;}
+  .bio-item{display:flex;font-size:10.5px;padding:2px 0;border-bottom:1px dotted var(--border);}
+  .bio-item .lbl{color:var(--grey);width:48%;flex-shrink:0;}
+  .bio-item .val{font-weight:600;color:#1B2233;}
+  .bio-item .val.empty{color:#C7C4BB;font-weight:400;font-style:italic;}
+  .addr-block{font-size:10.5px;line-height:1.5;}
+
+  .sheet-foot{margin-top:14px;display:flex;justify-content:space-between;font-size:9.5px;color:var(--grey);border-top:1px solid var(--border);padding-top:8px;}
+
+  @page{size:A4;margin:0;}
+  @media print{
+    body{background:#fff;}
+    header, .card:not(#sheetCard), .no-print{display:none !important;}
+    main{max-width:none;padding:0;margin:0;}
+    #sheetWrap{display:block !important;}
+    #sheetPage{box-shadow:none;border:none;margin:0;width:210mm;min-height:297mm;}
+  }
+</style>
+</head>
+<body>
+<header class="no-print">
+  <div>
+    <h1>Student Profile Report</h1>
+    <div class="sub">Hindusthan Institute of Technology — printable biodata</div>
+  </div>
+  <a class="back" href="/app">&larr; Back to Dashboard</a>
+</header>
+
+<main>
+  <div class="card no-print">
+    <div class="row">
+      <input type="text" id="rollInput" placeholder="Enter Register Number, e.g. 720825104001">
+      <div class="date-field">
+        <label>Attendance From</label>
+        <input type="date" id="fromDate">
+      </div>
+      <div class="date-field">
+        <label>Attendance To (as on date)</label>
+        <input type="date" id="toDate">
+      </div>
+      <button id="loadBtn">Load Biodata</button>
+      <button id="printBtn" class="secondary" disabled>Print</button>
+    </div>
+    <div class="muted" style="margin-top:8px;">Leave "Attendance From" blank to default to the last 180 days.</div>
+    <div id="msg"></div>
+  </div>
+
+  <div class="card no-print" id="bulkCard">
+    <h2 style="font-size:14px;color:var(--navy);margin:0 0 4px;">Bulk Download — All Students (PDF)</h2>
+    <div class="muted" style="margin-bottom:12px;">One A4 page per student, same layout as above. Pick a section, or a whole branch (e.g. all of CSE-A/B/C together).</div>
+    <div class="row">
+      <div class="date-field" style="min-width:160px;">
+        <label>Section</label>
+        <select id="bulkSectionSel"><option value="">— pick a section —</option></select>
+      </div>
+      <div class="date-field" style="min-width:160px;">
+        <label>or Branch (all sections)</label>
+        <select id="bulkBranchSel"><option value="">— pick a branch —</option></select>
+      </div>
+      <div class="date-field">
+        <label>Attendance From</label>
+        <input type="date" id="bulkFromDate">
+      </div>
+      <div class="date-field">
+        <label>Attendance To</label>
+        <input type="date" id="bulkToDate">
+      </div>
+      <button id="bulkDownloadBtn">Download PDF</button>
+    </div>
+    <div id="bulkMsg"></div>
+  </div>
+
+  <div id="sheetWrap">
+    <div class="card no-print" style="padding:8px 14px;">
+      <span class="muted">Preview below is sized to match the printed A4 page exactly.</span>
+    </div>
+    <div id="sheetCard">
+      <div id="sheetPage">
+        <div class="sheet-head">
+          <img class="logo" id="logoLeft" style="visibility:hidden;">
+          <div class="titles">
+            <h2 id="collegeName">HINDUSTHAN INSTITUTE OF TECHNOLOGY</h2>
+            <p>Coimbatore</p>
+            <div class="doc-title">Student Biodata</div>
+          </div>
+          <img class="logo" id="logoRight" style="visibility:hidden;">
+        </div>
+
+        <div class="bio-top">
+          <div class="bio-id">
+            <p class="name" id="bioName">—</p>
+            <p class="roll" id="bioRoll">—</p>
+            <div class="tags">
+              <span class="tag" id="tagSection">—</span>
+              <span class="tag" id="tagYear" style="display:none;">—</span>
+            </div>
+          </div>
+          <div class="bio-photo" id="bioPhoto">No Photo</div>
+        </div>
+
+        <div id="dynamicSections"></div>
+
+        <div class="bio-section" id="attendSection">
+          <h3>Attendance Summary</h3>
+          <div class="attend-box" id="attendBox"></div>
+        </div>
+
+        <div class="sheet-foot">
+          <span id="genDate"></span>
+          <span>Signature of Student / Parent</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+async function api(url) {
+  const r = await fetch(url);
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(data.error || ("Request failed (" + r.status + ")"));
+  return data;
+}
+function msg(text, cls) { $("msg").innerHTML = text ? `<div class="msg ${cls}">${text}</div>` : ""; }
+
+function val(v) {
+  return v ? `<span class="val">${v}</span>` : `<span class="val empty">Not provided</span>`;
+}
+function item(label, v) {
+  return `<div class="bio-item"><span class="lbl">${label}</span>${val(v)}</div>`;
+}
+
+async function loadBiodata() {
+  const roll = $("rollInput").value.trim();
+  msg("", "");
+  if (!roll) { msg("Enter a register number first.", "err"); return; }
+  $("loadBtn").disabled = true;
+  try {
+    let url = `/api/student-profile/biodata?roll=${encodeURIComponent(roll)}`;
+    if ($("fromDate").value) url += `&from=${$("fromDate").value}`;
+    if ($("toDate").value) url += `&to=${$("toDate").value}`;
+    const d = await api(url);
+    render(d);
+    $("sheetWrap").style.display = "block";
+    $("printBtn").disabled = false;
+    if (d.completeness < 100) {
+      msg(`Profile is ${d.completeness}% complete — some fields below will show as "Not provided".`, "warn");
+    } else {
+      msg("Biodata loaded.", "ok");
+    }
+    fitToPage();
+  } catch (e) {
+    $("sheetWrap").style.display = "none";
+    $("printBtn").disabled = true;
+    msg(e.message, "err");
+  } finally {
+    $("loadBtn").disabled = false;
+  }
+}
+
+function render(d) {
+  const p = d.profile || {};
+  $("collegeName").textContent = d.college_name || "HINDUSTHAN INSTITUTE OF TECHNOLOGY";
+  if (d.logo_left_url) { $("logoLeft").src = d.logo_left_url; $("logoLeft").style.visibility = "visible"; }
+  else { $("logoLeft").style.visibility = "hidden"; }
+  if (d.logo_right_url) { $("logoRight").src = d.logo_right_url; $("logoRight").style.visibility = "visible"; }
+  else { $("logoRight").style.visibility = "hidden"; }
+
+  $("bioPhoto").innerHTML = d.has_photo ? `<img src="${d.photo_url}?t=${Date.now()}">` : "No Photo";
+  $("bioName").textContent = d.name;
+  $("bioRoll").textContent = `Register No: ${d.roll}`;
+  $("tagSection").textContent = d.section;
+  if (d.academic_year) { $("tagYear").textContent = d.academic_year; $("tagYear").style.display = "inline-block"; }
+  else { $("tagYear").style.display = "none"; }
+
+  renderAttendance(d.attendance);
+  renderDynamicSections(d.fields || [], p);
+
+  $("genDate").textContent = "Generated: " + new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function renderAttendance(a) {
+  if (!a || !a.working_days) {
+    $("attendBox").innerHTML = `<span class="muted" style="font-size:10px;">No attendance recorded for this period.</span>`;
+    return;
+  }
+  const pctClass = a.day_pct === null ? "" : (a.day_pct >= 75 ? "pct-good" : "pct-bad");
+  $("attendBox").innerHTML = `
+    <div class="attend-stat"><div class="n">${a.days_total}</div><div class="l">Total Days</div></div>
+    <div class="attend-stat"><div class="n">${a.days_present}</div><div class="l">Present</div></div>
+    <div class="attend-stat ${pctClass}"><div class="n">${a.day_pct !== null ? a.day_pct + '%' : '—'}</div><div class="l">Attendance</div></div>
+    <div class="attend-stat" style="min-width:110px;"><div class="n" style="font-size:9px;font-weight:700;">${a.from} to ${a.to}</div><div class="l">As on Date</div></div>
+  `;
+}
+
+function renderDynamicSections(fields, p) {
+  const groups = [];
+  const byGroup = {};
+  fields.forEach(f => {
+    const g = f.group || "Other Details";
+    if (!byGroup[g]) { byGroup[g] = []; groups.push(g); }
+    byGroup[g].push(f);
+  });
+
+  $("dynamicSections").innerHTML = groups.map(g => {
+    const gfields = byGroup[g];
+    const addrFields = gfields.filter(f => f.kind === "addr20");
+    const otherFields = gfields.filter(f => f.kind !== "addr20");
+    let body = "";
+    if (otherFields.length) {
+      body += `<div class="bio-grid">${otherFields.map(f => item(f.label, p[f.key])).join("")}</div>`;
+    }
+    if (addrFields.length) {
+      const lines = addrFields.map(f => p[f.key]).filter(Boolean);
+      body += `<div class="addr-block" style="margin-top:${otherFields.length ? '4px' : '0'};">` +
+        (lines.length ? lines.join(", ") : '<span class="val empty">Not provided</span>') + `</div>`;
+    }
+    return `<div class="bio-section"><h3>${g}</h3>${body}</div>`;
+  }).join("");
+}
+
+/* Safety net: if the current field schema (default + any custom fields the admin
+   added) produces more content than fits one A4 page, shrink the whole sheet down
+   uniformly rather than letting it spill onto a second page. No-op when it already
+   fits, which is the normal case with the default field set. */
+function fitToPage() {
+  const page = $("sheetPage");
+  page.style.transform = "none";
+  page.style.width = "210mm";
+  const probe = document.createElement("div");
+  probe.style.cssText = "height:100mm;position:absolute;visibility:hidden;top:0;left:0;";
+  document.body.appendChild(probe);
+  const pxPerMm = probe.offsetHeight / 100;
+  document.body.removeChild(probe);
+
+  const availableMm = 297 - 4; // A4 height minus a hair of safety margin
+  const availablePx = pxPerMm * availableMm;
+  const contentPx = page.scrollHeight;
+
+  if (contentPx > availablePx) {
+    const scale = availablePx / contentPx;
+    page.style.transformOrigin = "top left";
+    page.style.transform = `scale(${scale})`;
+    page.style.width = (100 / scale) + "%";
+  }
+}
+window.addEventListener("beforeprint", fitToPage);
+window.addEventListener("resize", () => { if ($("sheetWrap").style.display !== "none") fitToPage(); });
+
+$("loadBtn").addEventListener("click", loadBiodata);
+$("rollInput").addEventListener("keydown", e => { if (e.key === "Enter") loadBiodata(); });
+$("printBtn").addEventListener("click", () => window.print());
+
+function msgBulk(text, cls) { $("bulkMsg").innerHTML = text ? `<div class="msg ${cls}" style="margin-top:10px;">${text}</div>` : ""; }
+
+$("bulkSectionSel").addEventListener("change", () => { if ($("bulkSectionSel").value) $("bulkBranchSel").value = ""; });
+$("bulkBranchSel").addEventListener("change", () => { if ($("bulkBranchSel").value) $("bulkSectionSel").value = ""; });
+
+$("bulkDownloadBtn").addEventListener("click", () => {
+  const section = $("bulkSectionSel").value;
+  const branch = $("bulkBranchSel").value;
+  msgBulk("", "");
+  if (!section && !branch) { msgBulk("Pick a section or a branch first.", "err"); return; }
+  let url = "/api/student-profile/biodata/bulk-pdf?";
+  url += section ? `section=${encodeURIComponent(section)}` : `branch=${encodeURIComponent(branch)}`;
+  if ($("bulkFromDate").value) url += `&from=${$("bulkFromDate").value}`;
+  if ($("bulkToDate").value) url += `&to=${$("bulkToDate").value}`;
+  window.location = url;
+});
+
+(async function init() {
+  const me = await api("/api/auth/me").catch(() => ({ loggedIn: false }));
+  if (!me.loggedIn) { window.location = "/login"; return; }
+  $("toDate").value = new Date().toISOString().slice(0, 10);
+  $("bulkToDate").value = new Date().toISOString().slice(0, 10);
+
+  if (me.role !== "admin") {
+    $("bulkCard").style.display = "none";
+    return;
+  }
+
+  const sections = await api("/api/sections").catch(() => []);
+  $("bulkSectionSel").innerHTML = '<option value="">— pick a section —</option>' +
+    sections.map(s => `<option value="${s}">${s}</option>`).join("");
+
+  const branches = await api("/api/id-card/branches").catch(() => []);
+  $("bulkBranchSel").innerHTML = '<option value="">— pick a branch —</option>' +
+    branches.map(b => `<option value="${b.branch}">${b.branch} (${b.student_count} students)</option>`).join("");
+})();
+if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}
+</script>
+</body>
+</html>

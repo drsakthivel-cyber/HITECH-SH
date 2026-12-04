@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>Student Profiles — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+  header h1{font-size:17px;margin:0;font-weight:600;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:1180px;margin:0 auto;padding:22px 18px 60px;display:grid;grid-template-columns:340px 1fr;gap:18px;}
+  @media (max-width:900px){main{grid-template-columns:1fr;}}
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:18px;}
+  .card h2{margin:0 0 12px;font-size:14px;color:var(--navy);font-weight:700;}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}
+  select,input[type=text]{padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff;width:100%;}
+  button{background:var(--navy);color:#fff;border:none;padding:9px 15px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button.secondary:hover{background:#EEF0F6;}
+  button.small{padding:6px 11px;font-size:12px;}
+  button:disabled{opacity:.5;cursor:not-allowed;}
+  .stu-list{max-height:560px;overflow-y:auto;margin-top:10px;border-top:1px solid var(--border);}
+  .stu-item{display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid var(--border);cursor:pointer;}
+  .stu-item:hover{background:var(--grey-bg);}
+  .stu-item.active{background:#EEF0F6;}
+  .stu-avatar{width:32px;height:32px;border-radius:50%;background:var(--grey-bg);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--grey);overflow:hidden;flex-shrink:0;}
+  .stu-avatar img{width:100%;height:100%;object-fit:cover;}
+  .stu-name{font-size:13px;font-weight:600;}
+  .stu-roll{font-size:11.5px;color:var(--grey);}
+  .stu-meta{margin-left:auto;text-align:right;}
+  .pct{font-size:11px;font-weight:700;padding:2px 7px;border-radius:20px;}
+  .pct.p0{background:var(--bad-bg);color:var(--bad);}
+  .pct.p50{background:#FFF6E5;color:#8A6100;}
+  .pct.p100{background:var(--good-bg);color:var(--good);}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;}
+  @media (max-width:600px){.form-grid{grid-template-columns:1fr;}}
+  .field{display:flex;flex-direction:column;gap:4px;}
+  .field label{font-size:11.5px;color:var(--grey);font-weight:600;}
+  .field.full{grid-column:1/-1;}
+  .photo-box{display:flex;align-items:center;gap:16px;margin-bottom:16px;}
+  .photo-preview{width:90px;height:110px;border-radius:8px;background:var(--grey-bg);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:11px;color:var(--grey);flex-shrink:0;}
+  .photo-preview img{width:100%;height:100%;object-fit:cover;}
+  .msg{padding:10px 13px;border-radius:7px;font-size:13px;margin-top:12px;}
+  .msg.ok{background:var(--good-bg);color:var(--good);}
+  .msg.err{background:var(--bad-bg);color:var(--bad);}
+  .msg.warn{background:#FFF6E5;color:#8A6100;white-space:pre-line;}
+  .muted{color:var(--grey);font-size:13px;}
+  .empty-state{text-align:center;padding:60px 20px;color:var(--grey);}
+  .section-title{font-size:16px;font-weight:700;color:var(--navy);margin:0 0 4px;}
+  .section-sub{font-size:12.5px;color:var(--grey);margin:0 0 16px;}
+  .toolbar{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:8px;}
+  #detailPane{display:none;}
+  .fld-row{display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid var(--border);}
+  .fld-info{flex:1;min-width:0;}
+  .fld-label{font-size:13px;font-weight:600;}
+  .fld-sub{font-size:11px;color:var(--grey);}
+  .fld-actions{display:flex;gap:6px;flex-shrink:0;}
+  .fld-actions button{padding:5px 9px;font-size:12px;}
+  .add-field-row{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border);}
+  .add-field-row select{padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Student Profiles</h1>
+    <div class="sub">Hindusthan Institute of Technology</div>
+  </div>
+  <a class="back" href="/app">&larr; Back to Dashboard</a>
+</header>
+
+<main>
+  <div>
+    <div class="card">
+      <h2>Section</h2>
+      <select id="sectionSel"></select>
+      <div class="row" style="margin-top:12px;">
+        <button id="templateBtn" class="secondary small">Download Template</button>
+        <button id="exportBtn" class="secondary small">Export Section</button>
+      </div>
+      <div id="uploadArea" style="margin-top:10px;">
+        <input type="file" id="importFile" accept=".xlsx,.xls" style="font-size:12px;">
+        <button id="importBtn" class="small" style="margin-top:8px;width:100%;">Bulk Import from Excel</button>
+      </div>
+      <div id="importMsg"></div>
+      <div class="stu-list" id="stuList"></div>
+    </div>
+
+    <div class="card" id="idCardCard" style="display:none;">
+      <h2>ID Card Export <span class="muted" style="font-weight:400;font-size:12px;">(admin only)</span></h2>
+      <div class="muted" style="margin-bottom:10px;">Branch-wise Excel with each student's photo embedded — for handing off to your ID card vendor.</div>
+      <select id="branchSel"></select>
+      <button id="idCardExportBtn" class="small" style="margin-top:10px;width:100%;">Export Branch ID Cards</button>
+      <div id="idCardMsg"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card" id="emptyState">
+      <div class="empty-state">Select a student on the left to view or edit their profile.</div>
+    </div>
+
+    <div class="card" id="detailPane">
+      <div class="toolbar">
+        <div>
+          <p class="section-title" id="detName">—</p>
+          <p class="section-sub" id="detMeta">—</p>
+        </div>
+        <div id="adminOnlyBar">
+          <button id="saveBtn">Save Profile</button>
+        </div>
+      </div>
+
+      <div class="photo-box">
+        <div class="photo-preview" id="photoPreview">No Photo</div>
+        <div id="photoControls">
+          <input type="file" id="photoFile" accept="image/*" style="font-size:12px;">
+          <div class="row" style="margin-top:8px;">
+            <button id="photoUploadBtn" class="secondary small">Upload Photo</button>
+            <button id="photoDeleteBtn" class="secondary small" style="border-color:var(--bad);color:var(--bad);">Remove</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="saveMsg"></div>
+
+      <form id="profileForm">
+        <div class="form-grid" id="formGrid"></div>
+      </form>
+    </div>
+
+    <div class="card" id="manageFieldsCard" style="display:none;">
+      <h2>Manage Fields <span class="muted" style="font-weight:400;font-size:12px;">(admin only)</span></h2>
+      <div id="fieldsList"></div>
+      <div class="add-field-row">
+        <input type="text" id="newFieldLabel" placeholder="New field label, e.g. Sports Quota">
+        <select id="newFieldKind">
+          <option value="text">Plain text</option>
+          <option value="caps">Text (auto CAPS)</option>
+          <option value="date">Date</option>
+          <option value="email">Email</option>
+          <option value="mobile">Mobile number</option>
+          <option value="aadhaar">Aadhaar number</option>
+          <option value="addr20">Address line (max 20 char)</option>
+        </select>
+        <input type="text" id="newFieldGroup" placeholder="Group (optional), e.g. Admission Details">
+        <button id="addFieldBtn" class="small">Add Field</button>
+      </div>
+      <div id="fieldsMsg"></div>
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <button id="cleanupDatesBtn" class="secondary small" style="width:100%;">Clean Up Date Fields (fix old time-stamped DOBs)</button>
+        <div class="muted" style="margin-top:6px;">One-time fix for any date values that picked up a stray time part (e.g. from Excel import) — safe to run anytime, only touches values that actually need it.</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let SECTIONS = [];
+let STUDENTS = [];
+let CURRENT_SID = null;
+let IS_ADMIN = false;
+let FIELDS = [];  // loaded from /api/student-profile/fields — [{key,label,kind,group}, ...]
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(data.error || ("Request failed (" + r.status + ")"));
+  return data;
+}
+function msg(el, text, cls) { el.innerHTML = text ? `<div class="msg ${cls}">${text}</div>` : ""; }
+
+async function loadFields() {
+  FIELDS = await api("/api/student-profile/fields").catch(() => []);
+}
+
+function buildForm() {
+  $("formGrid").innerHTML = FIELDS.map(f => `
+    <div class="field">
+      <label>${f.label}</label>
+      <input type="text" id="f_${f.key}" ${f.kind === "addr20" ? 'maxlength="20"' : ''}>
+    </div>`).join("");
+}
+
+function renderManageFields() {
+  if (!IS_ADMIN) { $("manageFieldsCard").style.display = "none"; return; }
+  $("manageFieldsCard").style.display = "block";
+  $("fieldsList").innerHTML = FIELDS.map((f, i) => `
+    <div class="fld-row" data-key="${f.key}">
+      <div class="fld-info">
+        <div class="fld-label">${f.label}</div>
+        <div class="fld-sub">${f.group} · ${f.kind}</div>
+      </div>
+      <div class="fld-actions">
+        <button class="small secondary" data-act="up" ${i === 0 ? "disabled" : ""}>&uarr;</button>
+        <button class="small secondary" data-act="down" ${i === FIELDS.length - 1 ? "disabled" : ""}>&darr;</button>
+        <button class="small secondary" data-act="del" style="border-color:var(--bad);color:var(--bad);">Remove</button>
+      </div>
+    </div>`).join("");
+  $("fieldsList").querySelectorAll(".fld-row").forEach(row => {
+    const key = row.dataset.key;
+    row.querySelector('[data-act="up"]').addEventListener("click", () => moveField(key, "up"));
+    row.querySelector('[data-act="down"]').addEventListener("click", () => moveField(key, "down"));
+    row.querySelector('[data-act="del"]').addEventListener("click", () => deleteField(key));
+  });
+}
+
+async function moveField(key, direction) {
+  try {
+    await api(`/api/student-profile/fields/${encodeURIComponent(key)}/move`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ direction })
+    });
+    await loadFields();
+    buildForm();
+    renderManageFields();
+    if (CURRENT_SID) selectStudent(CURRENT_SID);
+  } catch (e) { msg($("fieldsMsg"), e.message, "err"); }
+}
+
+async function deleteField(key) {
+  const f = FIELDS.find(x => x.key === key);
+  if (!confirm(`Remove field "${f.label}"?\n\nIt will disappear from the form, template, and reports. Any values already saved under it are left in the database untouched.`)) return;
+  try {
+    const res = await api(`/api/student-profile/fields/${encodeURIComponent(key)}`, { method: "DELETE" });
+    msg($("fieldsMsg"), res.note, "warn");
+    await loadFields();
+    buildForm();
+    renderManageFields();
+    if (CURRENT_SID) selectStudent(CURRENT_SID);
+    await loadStudents();
+  } catch (e) { msg($("fieldsMsg"), e.message, "err"); }
+}
+
+$("addFieldBtn")?.addEventListener("click", async () => {
+  const label = $("newFieldLabel").value.trim();
+  const kind = $("newFieldKind").value;
+  const group = $("newFieldGroup").value.trim() || "Other Details";
+  if (!label) { msg($("fieldsMsg"), "Enter a label for the new field.", "err"); return; }
+  try {
+    await api("/api/student-profile/fields", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label, kind, group })
+    });
+    $("newFieldLabel").value = ""; $("newFieldGroup").value = "";
+    msg($("fieldsMsg"), `Added "${label}".`, "ok");
+    await loadFields();
+    buildForm();
+    renderManageFields();
+    if (CURRENT_SID) selectStudent(CURRENT_SID);
+  } catch (e) { msg($("fieldsMsg"), e.message, "err"); }
+});
+
+$("cleanupDatesBtn")?.addEventListener("click", async () => {
+  $("cleanupDatesBtn").disabled = true;
+  try {
+    const res = await api("/api/student-profile/cleanup-dates", { method: "POST" });
+    msg($("fieldsMsg"), `Cleaned up ${res.profiles_fixed} student profile(s) with a stray time part in a date field.`, "ok");
+    if (CURRENT_SID) selectStudent(CURRENT_SID);
+    await loadStudents();
+  } catch (e) {
+    msg($("fieldsMsg"), e.message, "err");
+  } finally {
+    $("cleanupDatesBtn").disabled = false;
+  }
+});
+
+async function loadSections() {
+  SECTIONS = await api("/api/sections").catch(() => []);
+  $("sectionSel").innerHTML = SECTIONS.map(s => `<option value="${s}">${s}</option>`).join("");
+}
+
+async function loadStudents() {
+  const sec = $("sectionSel").value;
+  STUDENTS = await api(`/api/student-profile/list?section=${encodeURIComponent(sec)}`).catch(() => []);
+  renderStuList();
+}
+
+function pctClass(p) {
+  if (p >= 100) return "p100";
+  if (p > 0) return "p50";
+  return "p0";
+}
+
+function renderStuList() {
+  $("stuList").innerHTML = STUDENTS.map(s => `
+    <div class="stu-item${s.id === CURRENT_SID ? " active" : ""}" data-id="${s.id}">
+      <div class="stu-avatar">${s.has_photo ? `<img src="/api/student-profile/${s.id}/photo?t=${Date.now()}">` : s.name.charAt(0)}</div>
+      <div>
+        <div class="stu-name">${s.name}</div>
+        <div class="stu-roll">${s.roll}</div>
+      </div>
+      <div class="stu-meta"><span class="pct ${pctClass(s.completeness)}">${s.completeness}%</span></div>
+    </div>`).join("") || '<div class="muted" style="padding:14px 4px;">No students in this section yet.</div>';
+  $("stuList").querySelectorAll(".stu-item").forEach(el => {
+    el.addEventListener("click", () => selectStudent(el.dataset.id));
+  });
+}
+
+async function selectStudent(sid) {
+  CURRENT_SID = sid;
+  renderStuList();
+  const data = await api(`/api/student-profile/${sid}`).catch(e => { msg($("saveMsg"), e.message, "err"); return null; });
+  if (!data) return;
+  $("emptyState").style.display = "none";
+  $("detailPane").style.display = "block";
+  $("detName").textContent = data.name;
+  $("detMeta").textContent = `${data.roll} · ${data.section}`;
+  FIELDS.forEach(f => { $(`f_${f.key}`).value = data.profile[f.key] || ""; });
+  $("photoPreview").innerHTML = data.has_photo
+    ? `<img src="/api/student-profile/${sid}/photo?t=${Date.now()}">` : "No Photo";
+  msg($("saveMsg"), "", "");
+  setFormEnabled(IS_ADMIN);
+}
+
+function setFormEnabled(enabled) {
+  FIELDS.forEach(f => { $(`f_${f.key}`).disabled = !enabled; });
+  $("saveBtn").style.display = enabled ? "inline-block" : "none";
+  $("photoControls").style.display = enabled ? "block" : "none";
+  $("uploadArea").style.display = enabled ? "block" : "none";
+}
+
+$("sectionSel").addEventListener("change", () => {
+  CURRENT_SID = null;
+  $("detailPane").style.display = "none";
+  $("emptyState").style.display = "block";
+  loadStudents();
+});
+
+$("saveBtn").addEventListener("click", async (e) => {
+  e.preventDefault();
+  if (!CURRENT_SID) return;
+  const payload = {};
+  FIELDS.forEach(f => { payload[f.key] = $(`f_${f.key}`).value; });
+  $("saveBtn").disabled = true;
+  try {
+    const res = await api(`/api/student-profile/${CURRENT_SID}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+    });
+    let text = `Saved. Profile ${res.completeness}% complete.`;
+    if (res.warnings && res.warnings.length) text += "\n" + res.warnings.join("\n");
+    msg($("saveMsg"), text, res.warnings && res.warnings.length ? "warn" : "ok");
+    await loadStudents();
+  } catch (e2) {
+    msg($("saveMsg"), e2.message, "err");
+  } finally {
+    $("saveBtn").disabled = false;
+  }
+});
+
+$("photoUploadBtn").addEventListener("click", async () => {
+  if (!CURRENT_SID) return;
+  const file = $("photoFile").files[0];
+  if (!file) { msg($("saveMsg"), "Choose a photo file first.", "err"); return; }
+  const fd = new FormData(); fd.append("file", file);
+  try {
+    await api(`/api/student-profile/${CURRENT_SID}/photo`, { method: "POST", body: fd });
+    $("photoFile").value = "";
+    await selectStudent(CURRENT_SID);
+    await loadStudents();
+    msg($("saveMsg"), "Photo updated.", "ok");
+  } catch (e) {
+    msg($("saveMsg"), e.message, "err");
+  }
+});
+
+$("photoDeleteBtn").addEventListener("click", async () => {
+  if (!CURRENT_SID) return;
+  if (!confirm("Remove this student's photo?")) return;
+  try {
+    await api(`/api/student-profile/${CURRENT_SID}/photo`, { method: "DELETE" });
+    await selectStudent(CURRENT_SID);
+    await loadStudents();
+  } catch (e) {
+    msg($("saveMsg"), e.message, "err");
+  }
+});
+
+$("templateBtn").addEventListener("click", () => { window.location = "/api/student-profile/template"; });
+$("exportBtn").addEventListener("click", () => {
+  window.location = `/api/student-profile/export?section=${encodeURIComponent($("sectionSel").value)}`;
+});
+
+$("importBtn").addEventListener("click", async () => {
+  const file = $("importFile").files[0];
+  if (!file) { msg($("importMsg"), "Choose an Excel file first.", "err"); return; }
+  const fd = new FormData(); fd.append("file", file);
+  $("importBtn").disabled = true;
+  try {
+    const res = await api("/api/student-profile/import", { method: "POST", body: fd });
+    let text = `Updated ${res.updated} profile(s), skipped ${res.skipped}.`;
+    if (res.errors && res.errors.length) text += "\n" + res.errors.join("\n");
+    if (res.warnings && res.warnings.length) text += "\n" + res.warnings.join("\n");
+    msg($("importMsg"), text, (res.errors && res.errors.length) ? "warn" : "ok");
+    $("importFile").value = "";
+    await loadStudents();
+  } catch (e) {
+    msg($("importMsg"), e.message, "err");
+  } finally {
+    $("importBtn").disabled = false;
+  }
+});
+
+async function loadBranches() {
+  const branches = await api("/api/id-card/branches").catch(() => []);
+  $("branchSel").innerHTML = branches.map(b =>
+    `<option value="${b.branch}">${b.branch} (${b.student_count} students)</option>`).join("");
+}
+
+$("idCardExportBtn").addEventListener("click", () => {
+  const branch = $("branchSel").value;
+  if (!branch) return;
+  window.location = `/api/id-card/export?branch=${encodeURIComponent(branch)}`;
+});
+
+(async function init() {
+  const me = await api("/api/auth/me").catch(() => ({ loggedIn: false }));
+  if (!me.loggedIn) { window.location = "/login"; return; }
+  IS_ADMIN = me.role === "admin";
+  if (!IS_ADMIN) {
+    $("uploadArea").style.display = "none";
+  } else {
+    $("idCardCard").style.display = "block";
+    await loadBranches();
+  }
+  await loadFields();
+  buildForm();
+  renderManageFields();
+  await loadSections();
+  await loadStudents();
+})();
+if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}
+</script>
+</body>
+</html>

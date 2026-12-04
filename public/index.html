@@ -1,0 +1,1664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>HIT — Attendance &amp; Marks</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:#F4F3EF;color:#1B2233;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;}
+.app{display:flex;min-height:100vh;}
+.sidebar{width:225px;background:#16213E;color:#dde1f0;flex-shrink:0;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow-y:auto;}
+main{flex:1;min-width:0;padding:26px 34px 80px;}
+.brand{padding:20px 18px 14px;border-bottom:1px solid rgba(255,255,255,.1);}
+.brand-mark{width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,#C9973A,#F0C060);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:900;color:#16213E;margin-bottom:10px;}
+.brand-name{font-size:13px;font-weight:800;color:#fff;line-height:1.4;}
+.brand-tag{font-size:10px;color:#7A84A8;letter-spacing:.05em;text-transform:uppercase;margin-top:3px;}
+.sem-badge{margin-top:10px;padding:5px 10px;border-radius:6px;background:rgba(201,151,58,.18);border:1px solid rgba(201,151,58,.35);font-size:11px;font-weight:700;color:#F0C060;letter-spacing:.04em;}
+nav{padding:12px 10px;flex:1;}
+.ni{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#B0BAD8;font-size:13px;font-weight:500;cursor:pointer;margin-bottom:2px;transition:background .15s,color .15s;user-select:none;}
+.ni svg{width:16px;height:16px;flex-shrink:0;}
+.ni:hover{background:rgba(255,255,255,.07);color:#fff;}
+.ni.on{background:#C9973A;color:#16213E;font-weight:800;}
+.user-bar{padding:12px 16px;border-top:1px solid rgba(255,255,255,.1);display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.u-name{font-size:12px;font-weight:700;color:#fff;}.u-role{font-size:10px;color:#7A84A8;text-transform:uppercase;letter-spacing:.04em;}
+.logout-btn{background:rgba(255,255,255,.08);border:none;color:#B0BAD8;padding:5px 10px;border-radius:6px;font-size:11.5px;cursor:pointer;font-family:'Segoe UI',Arial,sans-serif;}
+.logout-btn:hover{background:#FBEAEC;color:#B23A48;}
+.topbar{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:22px;flex-wrap:wrap;gap:10px;}
+.topbar h1{font-size:22px;font-weight:800;color:#16213E;margin-bottom:3px;}.topbar p{color:#6B7280;font-size:13px;}
+.card{background:#fff;border:1px solid #E4E0D8;border-radius:12px;padding:20px 22px;margin-bottom:18px;}
+.card h3{font-size:14px;font-weight:800;color:#16213E;margin-bottom:16px;}
+.ctr{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px;}
+.ctr h3{margin-bottom:0;}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+@media(max-width:900px){.g2{grid-template-columns:1fr;}}
+.lbl{display:block;font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px;}
+input[type=text],input[type=date],input[type=number],input[type=password],input[type=month],select,textarea{width:100%;padding:9px 11px;border:2px solid #E4E0D8;border-radius:7px;font-family:'Segoe UI',Arial,sans-serif;font-size:13.5px;color:#1B2233;background:#fff;outline:none;transition:border .15s;}
+input:focus,select:focus,textarea:focus{border-color:#C9973A;}
+textarea{font-family:'Courier New',monospace;font-size:12px;resize:vertical;}
+.field{margin-bottom:14px;}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;}.row>.f{flex:1;min-width:130px;}
+button{font-family:'Segoe UI',Arial,sans-serif;font-weight:700;font-size:13px;border:none;border-radius:7px;padding:10px 16px;cursor:pointer;transition:opacity .15s;}
+button:active{transform:scale(.98);}
+.btn-navy{background:#16213E;color:#fff;}.btn-navy:hover{opacity:.85;}
+.btn-gold{background:#C9973A;color:#16213E;}.btn-gold:hover{opacity:.87;}
+.btn-ghost{background:#fff;border:2px solid #E4E0D8;color:#1B2233;}.btn-ghost:hover{background:#F5F3EE;}
+.btn-red{background:#FBEAEC;color:#B23A48;border:none;}.btn-red:hover{background:#f5d0d4;}
+.btn-green{background:#E8F5EE;color:#1E7A52;border:none;}.btn-green:hover{background:#d0eddc;}
+.btn-sm{padding:6px 11px;font-size:12px;}
+.btn-print{background:#1F3A5F;color:#fff;}.btn-print:hover{opacity:.85;}
+.tbl-wrap{overflow-x:auto;}
+table{width:100%;border-collapse:collapse;font-size:13px;}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#6B7280;font-weight:700;padding:9px 10px;border-bottom:2px solid #E4E0D8;white-space:nowrap;}
+td{padding:9px 10px;border-bottom:1px solid #E4E0D8;vertical-align:middle;}
+tr:last-child td{border-bottom:none;}tbody tr:hover{background:#FAF9F5;}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:20px;font-size:11.5px;font-weight:800;color:#fff;}
+.dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.8);}
+.c-cse{background:#2F5FA8;}.c-aids{background:#7B4FA0;}.c-ece{background:#1E8F82;}.c-it{background:#C97A2E;}.c-aero{background:#B2394D;}.c-mech{background:#5B6472;}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;margin-bottom:20px;}
+.stat-box{background:#fff;border:1px solid #E4E0D8;border-radius:12px;padding:16px 18px;}
+.stat-box .num{font-size:28px;font-weight:900;color:#16213E;line-height:1;}
+.stat-box .lbl2{font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.04em;margin-top:4px;}
+.stat-dark{background:#16213E!important;}.stat-dark .num{color:#F0C060;}.stat-dark .lbl2{color:#7A84A8;}
+.stat-mid{background:#1F3A5F!important;}.stat-mid .num{color:#F0C060;}.stat-mid .lbl2{color:#7A84A8;}
+.pills{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap;}
+.pills button{background:#fff;border:2px solid #E4E0D8;color:#6B7280;padding:7px 14px;border-radius:20px;font-size:12.5px;}
+.pills button.on{background:#16213E;color:#fff;border-color:#16213E;}
+.bar-track{background:#E4E0D8;border-radius:5px;height:7px;overflow:hidden;min-width:70px;}
+.bar-fill{height:100%;border-radius:5px;transition:width .3s;}
+.att-toggle{display:inline-flex;border:2px solid #E4E0D8;border-radius:7px;overflow:hidden;}
+.att-toggle button{border-radius:0;padding:5px 12px;font-size:12px;background:#fff;color:#9CA3AF;font-weight:600;}
+.att-toggle button.p{background:#E8F5EE;color:#1E7A52;}.att-toggle button.a{background:#FBEAEC;color:#B23A48;}
+.drop-zone{border:2px dashed #E4E0D8;border-radius:10px;padding:28px;text-align:center;cursor:pointer;transition:border-color .2s,background .2s;}
+.drop-zone:hover,.drop-zone.drag{border-color:#C9973A;background:#FFFBF0;}
+.drop-zone svg{width:32px;height:32px;opacity:.4;margin-bottom:8px;}
+.drop-zone p{font-size:13px;color:#6B7280;}
+.badge{display:inline-block;padding:2px 9px;border-radius:12px;font-size:11.5px;font-weight:700;}
+.bg{background:#E8F5EE;color:#1E7A52;}.bb{background:#FBEAEC;color:#B23A48;}.bw{background:#FFF4E0;color:#A05A10;}
+.hint{font-size:12px;color:#6B7280;margin-top:6px;line-height:1.6;}
+.divider{height:1px;background:#E4E0D8;margin:16px 0;}
+.empty{text-align:center;padding:40px 20px;color:#9CA3AF;font-size:13px;}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:sp .65s linear infinite;vertical-align:middle;margin-right:6px;}
+@keyframes sp{to{transform:rotate(360deg);}}
+.toast{position:fixed;bottom:24px;right:24px;background:#16213E;color:#fff;padding:12px 18px;border-radius:9px;font-size:13px;font-weight:600;box-shadow:0 8px 28px rgba(0,0,0,.25);z-index:9999;animation:su .2s ease;}
+@keyframes su{from{transform:translateY(8px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+/* lock banner */
+.lock-banner{background:#FFF4E0;border:1px solid #F5C842;border-radius:9px;padding:11px 16px;font-size:13px;color:#A05A10;font-weight:600;margin-bottom:16px;display:flex;align-items:center;gap:8px;}
+/* backup status */
+.bk-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+.bk-status{font-size:12px;color:#6B7280;flex:1;}
+/* toggle switch */
+.toggle-wrap{display:flex;align-items:center;gap:12px;}
+.toggle{position:relative;width:48px;height:26px;flex-shrink:0;}
+.toggle input{opacity:0;width:0;height:0;}
+.slider{position:absolute;inset:0;background:#ccc;border-radius:26px;cursor:pointer;transition:.3s;}
+.slider:before{content:"";position:absolute;width:20px;height:20px;left:3px;bottom:3px;background:#fff;border-radius:50%;transition:.3s;}
+input:checked+.slider{background:#1E7A52;}
+input:checked+.slider:before{transform:translateX(22px);}
+@media print{
+  *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}
+  .sidebar,.topbar,.pills,.no-print{display:none!important;}
+  .app{display:block;}main{padding:0;}body{background:#fff;}
+  .card{border:none;padding:0;margin:0;box-shadow:none;}
+  @page{size:A4 portrait;margin-top:15mm;margin-bottom:15mm;margin-left:25mm;margin-right:15mm;}
+  table{page-break-inside:auto;}tr{page-break-inside:avoid;}thead{display:table-header-group;}
+}
+.mobile-bar{display:none;background:#16213E;color:#fff;padding:10px 14px;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:900;box-shadow:0 2px 8px rgba(0,0,0,.15);}
+.mobile-bar .mb-left{display:flex;align-items:center;gap:10px;}
+.mobile-bar .mb-btn{background:rgba(255,255,255,.12);border:none;color:#fff;width:36px;height:36px;border-radius:8px;font-size:20px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+.mobile-bar .mb-title{font-size:14px;font-weight:800;letter-spacing:.2px;}
+.mobile-bar .mb-badge{font-size:10px;color:#F0C060;font-weight:700;}
+.side-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:990;}
+.side-backdrop.open{display:block;}
+@media(max-width:820px){
+  .app{display:block;}
+  .mobile-bar{display:flex;}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:1000;transform:translateX(-100%);transition:transform .22s ease;box-shadow:4px 0 24px rgba(0,0,0,.25);}
+  .sidebar.open{transform:translateX(0);}
+  main{padding:14px 14px 70px;}
+  .card{padding:14px 14px;overflow-x:auto;}
+  .topbar h1{font-size:18px;}
+}
+@media print{.mobile-bar,.side-backdrop{display:none !important;}}
+</style>
+</head>
+<body>
+<div class="mobile-bar">
+  <div class="mb-left">
+    <button class="mb-btn" onclick="toggleSidebar()" aria-label="Menu">&#9776;</button>
+    <div>
+      <div class="mb-title">HIT Portal</div>
+      <div class="mb-badge" id="mobileSub">Attendance &amp; Marks</div>
+    </div>
+  </div>
+  <button class="logout-btn" onclick="doLogout()">Logout</button>
+</div>
+<div class="side-backdrop" id="sideBackdrop" onclick="toggleSidebar(false)"></div>
+<div class="app">
+<div class="sidebar" id="sidebar">
+  <div class="brand">
+    <div class="brand-mark">HIT</div>
+    <div class="brand-name">Hindusthan Institute<br>of Technology</div>
+    <div class="brand-tag">Attendance &amp; Marks</div>
+    <div class="sem-badge" id="semBadge">AY — · — SEM</div>
+  </div>
+  <nav id="navList"></nav>
+  <div class="user-bar">
+    <div><div class="u-name" id="sideUser">—</div><div class="u-role" id="sideRole">—</div></div>
+    <button class="logout-btn" onclick="doLogout()">Logout</button>
+  </div>
+</div>
+<main>
+  <div class="topbar">
+    <div><h1 id="pgTitle">Dashboard</h1><p id="pgSub">Live overview</p></div>
+  </div>
+  <div id="content"><div class="empty">Loading…</div></div>
+</main>
+</div>
+
+<script>
+/* ══ CONSTANTS ══ */
+let SECTIONS=["CSE-A","CSE-B","CSE-C","AI&DS-A","AI&DS-B","AI&DS-C","ECE-A","ECE-B","IT-A","IT-B","AERO","MECH"];
+function deptClass(s){
+  if(s.startsWith("CSE"))return"c-cse";if(s.startsWith("AI"))return"c-aids";
+  if(s.startsWith("ECE"))return"c-ece";if(s.startsWith("IT"))return"c-it";
+  if(s.startsWith("AERO"))return"c-aero";return"c-mech";
+}
+function chip(s){return`<span class="chip ${deptClass(s)}"><span class="dot"></span>${esc(s)}</span>`;}
+function deptColor(s){const m={cse:"#2F5FA8",aids:"#7B4FA0",ece:"#1E8F82",it:"#C97A2E",aero:"#B2394D",mech:"#5B6472"};return m[deptClass(s).replace("c-","")]||"#5B6472";}
+const ICONS={
+  dashboard:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>`,
+  students:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6"/><circle cx="17.5" cy="9" r="2.4"/><path d="M15.5 14.5c2.7.3 5 2.4 5 5.5"/></svg>`,
+  attendance:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M4 10h16"/><path d="M8.5 14.5l2 2 4-4"/></svg>`,
+  reports:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M12 20V4M20 20v-7"/></svg>`,
+  marks:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>`,
+  settings:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>`,
+  admin:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+  endsem:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/></svg>`,
+  studentprofile:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M6 17c0-2 1.5-3 3-3s3 1 3 3"/><line x1="14" y1="9" x2="18" y2="9"/><line x1="14" y1="13" x2="18" y2="13"/></svg>`,
+  studentbiodata:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>`
+};
+const NAV=[
+  {id:"dashboard",label:"Dashboard"},{id:"students",label:"Students"},
+  {id:"attendance",label:"Mark Attendance"},{id:"reports",label:"Reports"},
+  {id:"marks",label:"CA Marks"},
+  {id:"endsem",label:"End Semester Analysis",href:"/endsem.html"},
+  {id:"studentprofile",label:"Student Profiles",href:"/studentprofile.html"},
+  {id:"studentbiodata",label:"Student Profile Report",href:"/studentbiodata.html"},
+  {id:"settings",label:"Settings"},
+  {id:"admin",label:"Admin Panel",adminOnly:true}
+];
+const PAGE_INFO={
+  dashboard:["Dashboard","Today FN & AN attendance — all 12 sections"],
+  students:["Students","Master database · Excel bulk upload · Add / Remove"],
+  attendance:["Mark Attendance","FN & AN session attendance by section and date"],
+  reports:["Reports","FN · AN · Combined · Individual · Date range — printable"],
+  marks:["CA Marks","Internal assessment marks — CA1, CA2, CA3, Model"],
+  endsem:["End Semester Analysis","University results · pass % · toppers · arrears · CA comparison"],
+  studentprofile:["Student Profiles","Extended personal & admissions database · photos · bulk import"],
+  studentbiodata:["Student Profile Report","Type a register number \u2014 printable one-page biodata with photo"],
+  settings:["Settings","Academic year, semester, backup & system configuration"],
+  admin:["Admin Panel","Staff logins · Remove lock · Backup controls"]
+};
+
+/* ══ STATE ══ */
+let curTab="dashboard",curUser=null,curRole=null,curName=null;
+let students=[],config={exams:["CA1","CA2","CA3","Model"],academic_year:"2025-2026",semester:"ODD",remove_locked:false,pass_mark:50};
+let subjectGroups=[];
+const attCache={},marksCache={};
+const ST={
+  att:{section:SECTIONS[0],date:tod(),session:"FN"},
+  rep:{mode:"allFN",section:SECTIONS[0],date:tod(),from:tod(),to:tod()},
+  marks:{section:SECTIONS[0],exam:"CA1",max:50,subject:""},
+  stud:{filter:"ALL"}
+};
+
+/* ══ UTILS ══ */
+function tod(){return new Date().toISOString().slice(0,10);}
+function esc(s){return String(s||"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
+function fmtDate(d){if(!d)return"";const[y,m,dy]=d.split("-");return`${dy} ${["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m]} ${y}`;}
+function pctBadge(p){if(p==null)return`<span class="badge" style="background:#eee;color:#999">—</span>`;const n=+p;if(n>=75)return`<span class="badge bg">${n}%</span>`;if(n>=60)return`<span class="badge bw">${n}%</span>`;return`<span class="badge bb">${n}%</span>`;}
+function bar(pct,color){return`<div class="bar-track"><div class="bar-fill" style="width:${Math.min(pct||0,100)}%;background:${color}"></div></div>`;}
+function toast(msg,err=false){
+  document.querySelectorAll(".toast").forEach(e=>e.remove());
+  const el=document.createElement("div");el.className="toast";
+  el.style.background=err?"#B23A48":"#16213E";el.textContent=msg;
+  document.body.appendChild(el);setTimeout(()=>el.remove(),2800);
+}
+async function api(url,opts={}){
+  try{const r=await fetch(url,opts);if(r.status===401){window.location.href="/login";return null;}return await r.json();}
+  catch(e){toast("Network error: "+e.message,true);return null;}
+}
+function updateSemBadge(){const el=document.getElementById("semBadge");if(el)el.textContent=`AY ${config.academic_year} · ${config.semester} SEM`;}
+
+/* ══ AUTH ══ */
+async function checkAuth(){
+  const d=await api("/api/auth/me");
+  if(!d||!d.loggedIn){window.location.href="/login";return false;}
+  curUser=d.user;curRole=d.role;curName=d.name;
+  document.getElementById("sideUser").textContent=curName;
+  document.getElementById("sideRole").textContent=curRole.toUpperCase();
+  return true;
+}
+async function doLogout(){await api("/api/auth/logout",{method:"POST"});window.location.href="/login";}
+
+/* ══ NAV ══ */
+function toggleSidebar(force){
+  const sb=document.getElementById("sidebar"),bd=document.getElementById("sideBackdrop");
+  if(!sb||!bd)return;
+  const open=typeof force==="boolean"?force:!sb.classList.contains("open");
+  sb.classList.toggle("open",open);bd.classList.toggle("open",open);
+}
+function renderNav(){
+  const nav=document.getElementById("navList");
+  nav.innerHTML=NAV.filter(n=>!n.adminOnly||curRole==="admin").map(n=>`
+    <div class="ni${n.id===curTab?" on":""}" data-tab="${n.id}"${n.href?` data-href="${n.href}"`:""}>${ICONS[n.id]}<span>${n.label}</span></div>`).join("");
+  nav.querySelectorAll(".ni").forEach(el=>{el.addEventListener("click",()=>{
+    toggleSidebar(false);
+    if(el.dataset.href){window.location.href=el.dataset.href;return;}
+    curTab=el.dataset.tab;renderNav();renderPage();
+  });});
+}
+async function renderPage(){
+  const[title,sub]=PAGE_INFO[curTab];
+  document.getElementById("pgTitle").textContent=title;document.getElementById("pgSub").textContent=sub;
+  const c=document.getElementById("content");c.innerHTML=`<div class="empty">Loading…</div>`;
+  if(curTab==="dashboard")      await pgDashboard(c);
+  else if(curTab==="students")   await pgStudents(c);
+  else if(curTab==="attendance") await pgAttendance(c);
+  else if(curTab==="reports")    await pgReports(c);
+  else if(curTab==="marks")      await pgMarks(c);
+  else if(curTab==="settings")   await pgSettings(c);
+  else if(curTab==="admin")      await pgAdmin(c);
+}
+
+/* ══ DASHBOARD ══ */
+async function pgDashboard(c){
+  const data=await api(`/api/attendance/summary?date=${tod()}`);
+  if(!data){c.innerHTML=`<div class="empty">Could not load. Is server running?</div>`;return;}
+  const secs=data.sections;let totStr=0,fnP=0,fnA=0,anP=0,anA=0,fnM=0,anM=0;
+  SECTIONS.forEach(s=>{const d=secs[s];totStr+=d.strength;fnP+=d.FN.present;fnA+=d.FN.absent;fnM+=d.FN.marked;anP+=d.AN.present;anA+=d.AN.absent;anM+=d.AN.marked;});
+  const fnPct=fnM?Math.round(fnP/fnM*100):0,anPct=anM?Math.round(anP/anM*100):0;
+  c.innerHTML=`
+  <div class="stat-grid">
+    <div class="stat-box"><div class="num">${totStr}</div><div class="lbl2">Total Strength</div></div>
+    <div class="stat-box"><div class="num" style="color:#2F5FA8">${SECTIONS.length}</div><div class="lbl2">Sections</div></div>
+    <div class="stat-box"><div class="num" style="color:#1E7A52">${fnP}</div><div class="lbl2">FN Present Today</div></div>
+    <div class="stat-box"><div class="num" style="color:#B23A48">${fnA}</div><div class="lbl2">FN Absent Today</div></div>
+    <div class="stat-box"><div class="num" style="color:#1E7A52">${anP}</div><div class="lbl2">AN Present Today</div></div>
+    <div class="stat-box"><div class="num" style="color:#B23A48">${anA}</div><div class="lbl2">AN Absent Today</div></div>
+    <div class="stat-box stat-dark"><div class="num">${fnPct}%</div><div class="lbl2">FN Attendance %</div></div>
+    <div class="stat-box stat-mid"><div class="num">${anPct}%</div><div class="lbl2">AN Attendance %</div></div>
+  </div>
+  <div class="card">
+    <div class="ctr">
+      <h3>Section-wise — ${fmtDate(tod())} &nbsp;|&nbsp; AY ${esc(config.academic_year)} &nbsp;|&nbsp; ${esc(config.semester)} SEM</h3>
+      <button class="btn-ghost btn-sm no-print" onclick="pgDashboard(document.getElementById('content'))">&#8635; Refresh</button>
+    </div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Section</th><th>Strength</th><th>FN Present</th><th>FN Absent</th><th>FN&nbsp;%</th><th>AN Present</th><th>AN Absent</th><th>AN&nbsp;%</th><th>Overall&nbsp;%</th><th class="no-print">Action</th></tr></thead>
+      <tbody>${SECTIONS.map(s=>{
+        const d=secs[s],fM=d.FN.marked,aM=d.AN.marked,fP=d.FN.present,fA=d.FN.absent,aP=d.AN.present,aA=d.AN.absent;
+        const fPct=fM?Math.round(fP/fM*100):null,aPct=aM?Math.round(aP/aM*100):null,tM=fM+aM,tP=fP+aP,oPct=tM?Math.round(tP/tM*100):null,dc=deptColor(s);
+        return`<tr><td>${chip(s)}</td><td style="font-weight:700">${d.strength}</td>
+          <td style="color:#1E7A52;font-weight:600">${fM?fP:"—"}</td><td style="color:#B23A48;font-weight:600">${fM?fA:"—"}</td><td>${pctBadge(fPct)}</td>
+          <td style="color:#1E7A52;font-weight:600">${aM?aP:"—"}</td><td style="color:#B23A48;font-weight:600">${aM?aA:"—"}</td><td>${pctBadge(aPct)}</td>
+          <td><div style="display:flex;align-items:center;gap:8px">${pctBadge(oPct)}${bar(oPct,dc)}</div></td>
+          <td class="no-print"><button class="btn-ghost btn-sm" onclick="goMark('${s}')">Mark</button></td></tr>`;
+      }).join("")}</tbody>
+    </table></div>
+  </div>`;
+}
+function goMark(s){ST.att.section=s;curTab="attendance";renderNav();renderPage();}
+
+/* ══ STUDENTS ══ */
+async function pgStudents(c){
+  const locked=config.remove_locked && curRole!=="admin";
+  c.innerHTML=`
+  ${locked?`<div class="lock-banner">&#128274; Remove Student button is locked by Admin. Contact admin to unlock.</div>`:""}
+  ${config.remove_locked && curRole==="admin"?`<div class="lock-banner" style="background:#E8F5EE;border-color:#68D391;color:#1E7A52">&#128275; You are Admin — Remove button visible only to you while locked for staff.</div>`:""}
+  <div class="g2">
+    <div class="card">
+      <h3>Bulk Upload via Excel</h3>
+      <div class="drop-zone" id="dz" onclick="document.getElementById('xlFile').click()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <p><strong>Click or drag &amp; drop</strong> Excel file here</p>
+        <p style="font-size:11.5px;margin-top:4px">Columns: S.No · Register Number · Name · Section</p>
+        <input type="file" id="xlFile" accept=".xlsx,.xls" style="display:none">
+      </div>
+      <div style="margin-top:10px"><a href="/api/students/template" style="text-decoration:none"><button class="btn-ghost btn-sm" type="button">&#11015; Download Excel Template</button></a></div>
+      <div id="xlMsg" class="hint"></div>
+    </div>
+    <div class="card">
+      <h3>Add Single Student</h3>
+      <div class="field"><label class="lbl">Register Number</label><input type="text" id="oneRoll" placeholder="e.g. 71812345"></div>
+      <div class="field"><label class="lbl">Name of the Student</label><input type="text" id="oneName" placeholder="Full name"></div>
+      <div class="field"><label class="lbl">Section</label><select id="oneSec">${SECTIONS.map(s=>`<option>${s}</option>`).join("")}</select></div>
+      <button class="btn-gold" id="oneAddBtn">Add Student</button>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Paste Text (bulk)</h3>
+    <div class="field"><textarea id="pasteBox" rows="5" placeholder="71812345, Arjun Kumar, CSE-A&#10;71812346, Divya S, AI&amp;DS-B&#10;One per line: RegisterNo, Name, Section"></textarea></div>
+    <button class="btn-navy" id="pasteBtn">Add from paste</button>
+    <div id="pasteMsg" class="hint"></div>
+  </div>
+  <div class="card">
+    <div class="ctr">
+      <h3>Student Database (<span id="studCount">…</span>)</h3>
+      <select id="filterSec" style="width:190px"><option value="ALL">All sections</option>${SECTIONS.map(s=>`<option value="${s}">${s}</option>`).join("")}</select>
+    </div>
+    <div class="tbl-wrap" id="studWrap"></div>
+  </div>`;
+  const dz=document.getElementById("dz");
+  dz.addEventListener("dragover",e=>{e.preventDefault();dz.classList.add("drag");});
+  dz.addEventListener("dragleave",()=>dz.classList.remove("drag"));
+  dz.addEventListener("drop",e=>{e.preventDefault();dz.classList.remove("drag");if(e.dataTransfer.files[0])handleXl(e.dataTransfer.files[0]);});
+  document.getElementById("xlFile").addEventListener("change",e=>{if(e.target.files[0])handleXl(e.target.files[0]);e.target.value="";});
+  document.getElementById("filterSec").value=ST.stud.filter;
+  document.getElementById("filterSec").addEventListener("change",e=>{ST.stud.filter=e.target.value;renderStudTable();});
+  document.getElementById("oneAddBtn").addEventListener("click",addOneStudent);
+  document.getElementById("pasteBtn").addEventListener("click",handlePaste);
+  await loadStudents();renderStudTable();
+}
+async function loadStudents(){const d=await api("/api/students");if(d)students=d;}
+function renderStudTable(){
+  const wrap=document.getElementById("studWrap"),cnt=document.getElementById("studCount");
+  const list=students.filter(s=>ST.stud.filter==="ALL"||s.section===ST.stud.filter).sort((a,b)=>a.section.localeCompare(b.section)||a.roll.localeCompare(b.roll));
+  if(cnt)cnt.textContent=students.length;
+  if(!wrap)return;
+  if(!list.length){wrap.innerHTML=`<div class="empty">No students yet.</div>`;return;}
+  // show remove button: always for admin, only if unlocked for staff
+  const showRemove = curRole==="admin" || !config.remove_locked;
+  wrap.innerHTML=`<table>
+    <thead><tr><th>S.No</th><th>Register No.</th><th>Name of the Student</th><th>Section</th>${showRemove?`<th class="no-print"></th>`:""}</tr></thead>
+    <tbody>${list.map((s,i)=>`<tr>
+      <td style="color:#6B7280">${i+1}</td>
+      <td style="font-family:'Courier New',monospace;font-weight:600">${esc(s.roll)}</td>
+      <td>${esc(s.name)}</td><td>${chip(s.section)}</td>
+      ${showRemove?`<td class="no-print"><button class="btn-red btn-sm" onclick="delStudent('${s.id}')">Remove</button></td>`:""}
+    </tr>`).join("")}</tbody></table>`;
+}
+async function addOneStudent(){
+  const roll=document.getElementById("oneRoll").value.trim(),name=document.getElementById("oneName").value.trim(),section=document.getElementById("oneSec").value;
+  if(!roll||!name){toast("Enter register number and name",true);return;}
+  const res=await api("/api/students",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({students:[{roll,name,section}]})});
+  if(!res)return;
+  if(res.added){toast(`Added ${name} to ${section}`);document.getElementById("oneRoll").value="";document.getElementById("oneName").value="";}
+  else toast(res.errors[0]||"Could not add",true);
+  await loadStudents();renderStudTable();
+}
+async function handlePaste(){
+  const studs=document.getElementById("pasteBox").value.split("\n").map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(",").map(x=>x.trim());return p.length>=3?{roll:p[0],name:p[1],section:p[2]}:null;}).filter(Boolean);
+  if(!studs.length){toast("No valid lines",true);return;}
+  const res=await api("/api/students",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({students:studs})});
+  if(!res)return;
+  document.getElementById("pasteMsg").innerHTML=`Added ${res.added}, skipped ${res.skipped}.${res.errors.length?"<br>"+res.errors.map(esc).join("<br>"):""}`;
+  toast(`${res.added} student(s) added`);
+  if(res.added){document.getElementById("pasteBox").value="";await loadStudents();renderStudTable();}
+}
+async function handleXl(file){
+  const msg=document.getElementById("xlMsg");msg.textContent="Uploading…";
+  const fd=new FormData();fd.append("file",file);
+  const res=await api("/api/students/upload-excel",{method:"POST",body:fd});
+  if(!res){msg.textContent="Upload failed.";return;}
+  msg.innerHTML=`<strong>Excel:</strong> Added ${res.added}, skipped ${res.skipped}.${res.errors.length?"<br>"+res.errors.map(esc).join("<br>"):""}`;
+  toast(`Excel: ${res.added} added`);await loadStudents();renderStudTable();
+}
+async function delStudent(id){
+  if(!confirm("Remove this student?"))return;
+  const res=await api(`/api/students/${id}`,{method:"DELETE"});
+  if(res&&res.ok){toast("Student removed");await loadStudents();renderStudTable();}
+  else toast(res?.error||"Remove failed",true);
+}
+
+/* ══ ATTENDANCE ══ */
+async function pgAttendance(c){
+  c.innerHTML=`
+  <div class="card"><div class="row">
+    <div class="f"><label class="lbl">Section</label><select id="attSec">${SECTIONS.map(s=>`<option value="${s}"${s===ST.att.section?" selected":""}>${s}</option>`).join("")}</select></div>
+    <div class="f"><label class="lbl">Date</label><input type="date" id="attDate" value="${ST.att.date}"></div>
+    <div class="f"><label class="lbl">Session</label><select id="attSess"><option value="FN"${ST.att.session==="FN"?" selected":""}>FN — Forenoon</option><option value="AN"${ST.att.session==="AN"?" selected":""}>AN — Afternoon</option></select></div>
+  </div></div>
+  <div class="card">
+    <div class="ctr">
+      <h3 id="attHead">${chip(ST.att.section)} &nbsp;·&nbsp; ${fmtDate(ST.att.date)} &nbsp;·&nbsp; ${ST.att.session}</h3>
+      <div class="row no-print" style="gap:8px">
+        <button class="btn-ghost btn-sm" id="allP">&#10003; All Present</button>
+        <button class="btn-ghost btn-sm" id="allA">&#10007; All Absent</button>
+      </div>
+    </div>
+    <div id="attList"><div class="empty">Loading…</div></div>
+    <div class="divider"></div>
+    <div class="row"><button class="btn-navy" id="saveAttBtn">Save Attendance</button><span id="attMsg" class="hint"></span></div>
+  </div>`;
+  document.getElementById("attSec").addEventListener("change",e=>{ST.att.section=e.target.value;updAttHead();loadAtt();});
+  document.getElementById("attDate").addEventListener("change",e=>{ST.att.date=e.target.value;updAttHead();loadAtt();});
+  document.getElementById("attSess").addEventListener("change",e=>{ST.att.session=e.target.value;updAttHead();loadAtt();});
+  document.getElementById("allP").addEventListener("click",()=>bulkAtt("P"));
+  document.getElementById("allA").addEventListener("click",()=>bulkAtt("A"));
+  document.getElementById("saveAttBtn").addEventListener("click",saveAtt);
+  await loadAtt();
+}
+function updAttHead(){const h=document.getElementById("attHead");if(h)h.innerHTML=`${chip(ST.att.section)} &nbsp;·&nbsp; ${fmtDate(ST.att.date)} &nbsp;·&nbsp; ${ST.att.session}`;}
+function aKey(sec,date,sess){return`${sec}||${date}||${sess}`;}
+async function loadAtt(){
+  const k=aKey(ST.att.section,ST.att.date,ST.att.session);
+  if(!attCache[k]){const d=await api(`/api/attendance?section=${encodeURIComponent(ST.att.section)}&date=${ST.att.date}&session=${ST.att.session}`);attCache[k]=d||{};}
+  renderAttList(attCache[k]);
+}
+function renderAttList(data){
+  const wrap=document.getElementById("attList");if(!wrap)return;
+  const ss=students.filter(s=>s.section===ST.att.section).sort((a,b)=>a.roll.localeCompare(b.roll));
+  if(!ss.length){wrap.innerHTML=`<div class="empty">No students in ${esc(ST.att.section)}.</div>`;return;}
+  wrap.innerHTML=`<table><thead><tr><th>S.No</th><th>Register No.</th><th>Name</th><th style="text-align:right">Status</th></tr></thead>
+  <tbody>${ss.map((s,i)=>{const st=data[s.id]||"P";return`<tr>
+    <td style="color:#6B7280">${i+1}</td><td style="font-family:'Courier New',monospace;font-weight:600">${esc(s.roll)}</td><td>${esc(s.name)}</td>
+    <td style="text-align:right"><div class="att-toggle">
+      <button class="${st==="P"?"p":""}" onclick="setAtt('${s.id}','P')">Present</button>
+      <button class="${st==="A"?"a":""}" onclick="setAtt('${s.id}','A')">Absent</button>
+    </div></td></tr>`;}).join("")}</tbody></table>`;
+}
+function setAtt(sid,val){const k=aKey(ST.att.section,ST.att.date,ST.att.session);if(!attCache[k])attCache[k]={};attCache[k][sid]=val;renderAttList(attCache[k]);}
+function bulkAtt(val){const k=aKey(ST.att.section,ST.att.date,ST.att.session);if(!attCache[k])attCache[k]={};students.filter(s=>s.section===ST.att.section).forEach(s=>attCache[k][s.id]=val);renderAttList(attCache[k]);}
+async function saveAtt(){
+  const k=aKey(ST.att.section,ST.att.date,ST.att.session),btn=document.getElementById("saveAttBtn");
+  btn.innerHTML=`<span class="spin"></span>Saving…`;
+  const res=await api("/api/attendance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({section:ST.att.section,date:ST.att.date,session:ST.att.session,records:attCache[k]||{}})});
+  btn.textContent="Save Attendance";
+  if(res&&res.ok){document.getElementById("attMsg").textContent="Saved ✓";toast(`Saved: ${ST.att.section} · ${ST.att.date} · ${ST.att.session}`);}
+}
+
+/* ══ REPORTS ══ */
+async function pgReports(c){
+  c.innerHTML=`
+  <div class="pills no-print">
+    <button id="pFN"    class="${ST.rep.mode==="allFN"   ?"on":""}">All Classes — FN</button>
+    <button id="pAN"    class="${ST.rep.mode==="allAN"   ?"on":""}">All Classes — AN</button>
+    <button id="pBoth"  class="${ST.rep.mode==="allBoth" ?"on":""}">All Classes — FN+AN Combined</button>
+    <button id="pSingle"class="${ST.rep.mode==="single"  ?"on":""}">Individual Class</button>
+    <button id="pRange" class="${ST.rep.mode==="range"   ?"on":""}">Date Range</button>
+    <button id="pStudent"class="${ST.rep.mode==="student" ?"on":""}">Individual Student</button>
+  </div>
+  <div id="repCtrl"></div><div id="repOut"></div>`;
+  document.getElementById("pFN")    .addEventListener("click",()=>switchRep("allFN",   c));
+  document.getElementById("pAN")    .addEventListener("click",()=>switchRep("allAN",   c));
+  document.getElementById("pBoth")  .addEventListener("click",()=>switchRep("allBoth", c));
+  document.getElementById("pSingle").addEventListener("click",()=>switchRep("single",  c));
+  document.getElementById("pRange") .addEventListener("click",()=>switchRep("range",   c));
+  document.getElementById("pStudent").addEventListener("click",()=>switchRep("student", c));
+  buildRepCtrl();
+}
+function switchRep(mode,c){ST.rep.mode=mode;pgReports(c);}
+function buildRepCtrl(){
+  const ctrl=document.getElementById("repCtrl");
+  if(ST.rep.mode==="range"){
+    ctrl.innerHTML=`<div class="card no-print"><div class="row">
+      <div class="f"><label class="lbl">Section</label><select id="rSec">${SECTIONS.map(s=>`<option value="${s}"${s===ST.rep.section?" selected":""}>${s}</option>`).join("")}</select></div>
+      <div class="f"><label class="lbl">From Date</label><input type="date" id="rFrom" value="${ST.rep.from}"></div>
+      <div class="f"><label class="lbl">To Date</label><input type="date" id="rTo" value="${ST.rep.to}"></div>
+      <div style="align-self:flex-end"><button class="btn-navy" id="runRange">Generate</button></div>
+    </div></div>`;
+    document.getElementById("rSec").addEventListener("change",e=>ST.rep.section=e.target.value);
+    document.getElementById("rFrom").addEventListener("change",e=>ST.rep.from=e.target.value);
+    document.getElementById("rTo").addEventListener("change",e=>ST.rep.to=e.target.value);
+    document.getElementById("runRange").addEventListener("click",runRangeReport);
+  } else if(ST.rep.mode==="student"){
+    buildStudentRepCtrl(ctrl);
+  } else {
+    const showSec=(ST.rep.mode==="single");
+    ctrl.innerHTML=`<div class="card no-print"><div class="row">
+      ${showSec?`<div class="f"><label class="lbl">Section</label><select id="rSec">${SECTIONS.map(s=>`<option value="${s}"${s===ST.rep.section?" selected":""}>${s}</option>`).join("")}</select></div>`:""}
+      <div class="f"><label class="lbl">Date</label><input type="date" id="rDate" value="${ST.rep.date}"></div>
+      <div style="align-self:flex-end;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-navy" id="runDate">Generate Report</button>
+        <button class="btn-print no-print" onclick="window.print()">&#128424; Print / PDF</button>
+      </div>
+    </div></div>`;
+    if(showSec)document.getElementById("rSec").addEventListener("change",e=>ST.rep.section=e.target.value);
+    document.getElementById("rDate").addEventListener("change",e=>ST.rep.date=e.target.value);
+    document.getElementById("runDate").addEventListener("click",runDateReport);
+  }
+}
+
+/* ══ Individual Student Report ══ */
+const STU = {section:"", studentId:"", search:"", from:tod(), to:tod()};
+
+function buildStudentRepCtrl(ctrl){
+  if(!STU.from) STU.from=tod();
+  if(!STU.to) STU.to=tod();
+  ctrl.innerHTML=`<div class="card no-print">
+    <div class="row">
+      <div class="f"><label class="lbl">Search by name or register no.</label>
+        <input type="text" id="stuSearch" placeholder="Type to search…" value="${esc(STU.search)}"></div>
+      <div class="f"><label class="lbl">Or filter by section</label>
+        <select id="stuSecFilter"><option value="">All sections</option>${SECTIONS.map(s=>`<option value="${s}"${s===STU.section?" selected":""}>${s}</option>`).join("")}</select></div>
+    </div>
+    <div class="field" style="margin-top:10px;">
+      <label class="lbl">Select Student</label>
+      <select id="stuSelect" style="width:100%"><option value="">— choose a student —</option></select>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <div class="f"><label class="lbl">From Date</label><input type="date" id="stuFrom" value="${STU.from}"></div>
+      <div class="f"><label class="lbl">To Date</label><input type="date" id="stuTo" value="${STU.to}"></div>
+      <div style="align-self:flex-end"><button class="btn-navy" id="runStudentBtn">Generate Report</button></div>
+    </div>
+  </div>`;
+
+  function populateStudentSelect(){
+    const sel=document.getElementById("stuSelect");
+    const searchVal=(document.getElementById("stuSearch").value||"").toLowerCase().trim();
+    const secVal=document.getElementById("stuSecFilter").value;
+    const filtered=students.filter(s=>{
+      if(secVal && s.section!==secVal) return false;
+      if(searchVal && !(s.name.toLowerCase().includes(searchVal)||s.roll.toLowerCase().includes(searchVal))) return false;
+      return true;
+    }).sort((a,b)=>a.section.localeCompare(b.section)||a.roll.localeCompare(b.roll));
+    sel.innerHTML=`<option value="">— choose a student (${filtered.length} match) —</option>`+
+      filtered.map(s=>`<option value="${s.id}"${s.id===STU.studentId?" selected":""}>${esc(s.roll)} — ${esc(s.name)} (${esc(s.section)})</option>`).join("");
+  }
+  populateStudentSelect();
+
+  document.getElementById("stuSearch").addEventListener("input",e=>{STU.search=e.target.value;populateStudentSelect();});
+  document.getElementById("stuSecFilter").addEventListener("change",e=>{STU.section=e.target.value;populateStudentSelect();});
+  document.getElementById("stuSelect").addEventListener("change",e=>STU.studentId=e.target.value);
+  document.getElementById("stuFrom").addEventListener("change",e=>STU.from=e.target.value);
+  document.getElementById("stuTo").addEventListener("change",e=>STU.to=e.target.value);
+  document.getElementById("runStudentBtn").addEventListener("click",runStudentReport);
+}
+
+async function runStudentReport(){
+  const out=document.getElementById("repOut");
+  if(!STU.studentId){toast("Select a student first",true);return;}
+  out.innerHTML=`<div class="empty">Loading…</div>`;
+  const data=await api(`/api/report/student?student_id=${encodeURIComponent(STU.studentId)}&from=${STU.from}&to=${STU.to}`);
+  if(!data||data.error){out.innerHTML=`<div class="empty">${esc(data?.error||"Failed to load.")}</div>`;return;}
+  renderStudentReport(data);
+}
+
+function renderStudentReport(data){
+  const out=document.getElementById("repOut");
+  const s=data.student;
+  out.innerHTML=`
+  <div class="card" id="printReport">
+    ${buildReportHeading(data.from,"",s.section,"Individual Student Attendance Report","Period : "+fmtDate(data.from)+" to "+fmtDate(data.to))}
+
+    <div class="g2" style="margin-bottom:18px;">
+      <div>
+        <table>
+          <tbody>
+            <tr><td style="color:#6B7280;width:150px;">Register Number</td><td style="font-weight:700;font-family:'Courier New',monospace">${esc(s.roll)}</td></tr>
+            <tr><td style="color:#6B7280;">Name</td><td style="font-weight:700;">${esc(s.name)}</td></tr>
+            <tr><td style="color:#6B7280;">Section</td><td>${chip(s.section)}</td></tr>
+            <tr><td style="color:#6B7280;">Working Days</td><td class="mono">${data.working_days}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <table>
+          <tbody>
+            <tr><td style="color:#6B7280;width:150px;">Hours Present</td><td class="mono" style="font-weight:700;">${data.hours_present} / ${data.hours_total}</td></tr>
+            <tr><td style="color:#6B7280;">Hours Attendance %</td><td>${pctBadge(data.hour_pct)}</td></tr>
+            <tr><td style="color:#6B7280;">Days Present</td><td class="mono" style="font-weight:700;">${data.days_present} / ${data.days_total}</td></tr>
+            <tr><td style="color:#6B7280;">Days Attendance %</td><td>${pctBadge(data.day_pct)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <h3 style="margin-bottom:10px;">Day-by-Day Attendance Log</h3>
+    <div class="tbl-wrap"><table style="border:1px solid #ccc;font-size:12.5px;">
+      <thead><tr style="background:#16213E;color:#fff;">
+        <th style="border:1px solid #2a3a5f;padding:7px 10px;color:#fff;">Date</th>
+        <th style="border:1px solid #2a3a5f;padding:7px 10px;color:#fff;text-align:center;">FN Status</th>
+        <th style="border:1px solid #2a3a5f;padding:7px 10px;color:#fff;text-align:center;">AN Status</th>
+        <th style="border:1px solid #2a3a5f;padding:7px 10px;color:#fff;text-align:center;">Day Result</th>
+      </tr></thead>
+      <tbody>${data.log.length===0?`<tr><td colspan="4" style="text-align:center;padding:20px;color:#9CA3AF;">No attendance recorded in this range.</td></tr>`:data.log.map(e=>{
+        const fnColor = e.fn_status==="P"?"#1E7A52":e.fn_status==="A"?"#B23A48":"#9CA3AF";
+        const anColor = e.an_status==="P"?"#1E7A52":e.an_status==="A"?"#B23A48":"#9CA3AF";
+        const resColor = e.day_result==="Present"?"#1E7A52":e.day_result==="Absent"?"#B23A48":"#9CA3AF";
+        return `<tr>
+          <td style="border:1px solid #ddd;padding:6px 10px;font-family:'Courier New',monospace;">${fmtDate(e.date)}</td>
+          <td style="border:1px solid #ddd;padding:6px 10px;text-align:center;font-weight:700;color:${fnColor}">${e.fn_status==="P"?"Present":e.fn_status==="A"?"Absent":"—"}</td>
+          <td style="border:1px solid #ddd;padding:6px 10px;text-align:center;font-weight:700;color:${anColor}">${e.an_status==="P"?"Present":e.an_status==="A"?"Absent":"—"}</td>
+          <td style="border:1px solid #ddd;padding:6px 10px;text-align:center;font-weight:800;color:${resColor}">${e.day_result}</td>
+        </tr>`;
+      }).join("")}</tbody>
+    </table></div>
+
+    <div style="display:flex;justify-content:space-between;margin-top:50px;">
+      <div style="text-align:center;font-size:11.5px;color:#6B7280;"><div style="border-top:1px solid #1B2233;margin-bottom:5px;width:160px;"></div>Class Adviser</div>
+      <div style="text-align:center;font-size:11.5px;color:#6B7280;"><div style="border-top:1px solid #1B2233;margin-bottom:5px;width:160px;"></div>HOD</div>
+    </div>
+    <div class="no-print" style="margin-top:20px;">
+      <button class="btn-print" onclick="window.print()">&#128424; Print / Save as PDF</button>
+    </div>
+  </div>`;
+}
+function buildReportHeading(reportDate,sessLabel,secFilter,titleOverride,dateLabelOverride){
+  const ay=esc(config.academic_year),sem=esc(config.semester);
+  const college=esc(config.college_name||"Hindusthan Institute of Technology");
+  const dept=esc(config.department_name||"");
+  const secLine=secFilter&&secFilter!=="ALL"?`&nbsp;&nbsp;|&nbsp;&nbsp;Section : <strong>${esc(secFilter)}</strong>`:"";
+  const title=titleOverride||"Absentees Report";
+  const dateLine=dateLabelOverride
+    ? `<strong>${esc(dateLabelOverride)}</strong>${secLine}`
+    : `Date : <strong>${fmtDate(reportDate)}</strong> &nbsp;|&nbsp; Session : <strong>${sessLabel}</strong>${secLine}`;
+  const leftLogo = config.logo_left_url ? `<img src="${esc(config.logo_left_url)}" style="height:56px;max-width:70px;object-fit:contain;">` : "";
+  const rightLogo = config.logo_right_url ? `<img src="${esc(config.logo_right_url)}" style="height:56px;max-width:70px;object-fit:contain;">` : "";
+  return`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:2.5px solid #16213E;padding-bottom:16px;margin-bottom:20px;">
+    <div style="width:70px;flex-shrink:0;text-align:left;">${leftLogo}</div>
+    <div style="flex:1;text-align:center;">
+      <div style="font-size:19px;font-weight:900;color:#16213E;text-transform:uppercase;">${college}</div>
+      ${dept?`<div style="font-size:14px;font-weight:700;color:#1B2233;margin-top:5px;text-transform:uppercase;letter-spacing:.04em;">${dept}</div>`:""}
+      <div style="font-size:13px;font-weight:700;color:#1B2233;margin-top:5px;">Academic Year ${ay} — First Year (${sem} Semester)</div>
+      <div style="font-weight:800;font-size:14px;color:#16213E;text-transform:uppercase;margin-top:8px;">${esc(title)}</div>
+      <div style="font-size:13px;color:#1B2233;margin-top:5px;">${dateLine}</div>
+    </div>
+    <div style="width:70px;flex-shrink:0;text-align:right;">${rightLogo}</div>
+  </div>`;
+}
+async function runDateReport(){
+  const out=document.getElementById("repOut");out.innerHTML=`<div class="empty">Fetching…</div>`;
+  const sessMap={allFN:"FN",allAN:"AN",allBoth:"BOTH",single:"BOTH"};
+  const sessMode=sessMap[ST.rep.mode]||"BOTH",secFilter=ST.rep.mode==="single"?ST.rep.section:"ALL",reportDate=ST.rep.date;
+  const data=await api(`/api/report/date?date=${reportDate}&session=${sessMode}&section=${encodeURIComponent(secFilter)}`);
+  if(!data){out.innerHTML=`<div class="empty">Failed.</div>`;return;}
+  const sessLabel={FN:"Forenoon (FN)",AN:"Afternoon (AN)",BOTH:"FN + AN Combined"}[sessMode];
+  const rows=data.sections,isBoth=(sessMode==="BOTH");
+  out.innerHTML=`<div class="card" id="printReport">
+    ${buildReportHeading(reportDate,sessLabel,secFilter)}
+    <div class="tbl-wrap"><table style="border:1px solid #ccc;font-size:12.5px;width:100%;">
+      <thead><tr style="background:#16213E;color:#fff;">
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#fff;min-width:85px;">Section</th>
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#fff;text-align:center;">Total<br>Strength</th>
+        ${isBoth?`
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#A8D8F0;text-align:center;">FN<br>Present</th>
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#F5A0A8;text-align:center;">FN<br>Absent</th>
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#A8D8F0;text-align:center;">AN<br>Present</th>
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#F5A0A8;text-align:center;">AN<br>Absent</th>`:`
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#A8D8C8;text-align:center;">No. of<br>Present</th>
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#F5A0A8;text-align:center;">No. of<br>Absent</th>`}
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#fff;text-align:center;">Att.&nbsp;%</th>
+        ${isBoth?`
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#fff;min-width:150px;">FN Absent Roll Nos.</th>
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#fff;min-width:150px;">AN Absent Roll Nos.</th>`:`
+        <th style="border:1px solid #2a3a5f;padding:9px 10px;color:#fff;min-width:200px;">Absent Roll Nos. (Last 3 digits)</th>`}
+      </tr></thead>
+      <tbody>${rows.map((r,i)=>`<tr style="background:${i%2===0?"#fff":"#F9F8F5"}">
+        <td style="border:1px solid #ddd;padding:8px 10px;font-weight:800;color:#16213E;">${esc(r.section)}</td>
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;font-family:'Courier New',monospace;font-weight:700;">${r.strength}</td>
+        ${isBoth?`
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;color:#1E7A52;font-weight:700;font-family:'Courier New',monospace;">${r.fn_total?r.fn_present:"—"}</td>
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;color:#B23A48;font-weight:700;font-family:'Courier New',monospace;">${r.fn_total?r.fn_absent:"—"}</td>
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;color:#1E7A52;font-weight:700;font-family:'Courier New',monospace;">${r.an_total?r.an_present:"—"}</td>
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;color:#B23A48;font-weight:700;font-family:'Courier New',monospace;">${r.an_total?r.an_absent:"—"}</td>`:`
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;color:#1E7A52;font-weight:700;font-family:'Courier New',monospace;">${r.present}</td>
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;color:#B23A48;font-weight:700;font-family:'Courier New',monospace;">${r.absent}</td>`}
+        <td style="border:1px solid #ddd;padding:8px 10px;text-align:center;font-weight:800;font-family:'Courier New',monospace;color:${r.pct>=75?"#1E7A52":r.pct>=60?"#A05A10":"#B23A48"};">${r.strength?r.pct+"%":"—"}</td>
+        ${isBoth?`
+        <td style="border:1px solid #ddd;padding:8px 10px;font-family:'Courier New',monospace;font-size:12px;color:#B23A48;word-break:break-word;">${r.fn_absent_short.length?r.fn_absent_short.join(",&nbsp;"):`<span style="color:#1E7A52;font-weight:700">— All Present —</span>`}</td>
+        <td style="border:1px solid #ddd;padding:8px 10px;font-family:'Courier New',monospace;font-size:12px;color:#B23A48;word-break:break-word;">${r.an_absent_short.length?r.an_absent_short.join(",&nbsp;"):`<span style="color:#1E7A52;font-weight:700">— All Present —</span>`}</td>`:`
+        <td style="border:1px solid #ddd;padding:8px 10px;font-family:'Courier New',monospace;font-size:12px;color:#B23A48;word-break:break-word;">${r.absent_short.length?r.absent_short.join(",&nbsp;"):`<span style="color:#1E7A52;font-weight:700">— All Present —</span>`}</td>`}
+      </tr>`).join("")}</tbody>
+      <tfoot><tr style="background:#16213E;">
+        <td style="border:2px solid #0a1628;padding:10px 12px;font-weight:900;color:#F0C060;font-size:14px;">TOTAL</td>
+        <td style="border:2px solid #0a1628;padding:10px;text-align:center;color:#fff;font-weight:800;font-family:'Courier New',monospace;">${data.total_strength}</td>
+        ${isBoth?`<td colspan="4" style="border:2px solid #0a1628;padding:10px;text-align:center;color:#A8D8C8;font-size:12px;">FN: ${rows.reduce((a,r)=>a+r.fn_present,0)} present / ${rows.reduce((a,r)=>a+r.fn_absent,0)} absent &nbsp;|&nbsp; AN: ${rows.reduce((a,r)=>a+r.an_present,0)} present / ${rows.reduce((a,r)=>a+r.an_absent,0)} absent</td>`:`
+        <td style="border:2px solid #0a1628;padding:10px;text-align:center;color:#A8D8C8;font-weight:800;font-family:'Courier New',monospace;">${data.total_present}</td>
+        <td style="border:2px solid #0a1628;padding:10px;text-align:center;color:#F5A0A8;font-weight:800;font-family:'Courier New',monospace;">${data.total_absent}</td>`}
+        <td colspan="${isBoth?2:1}" style="border:2px solid #0a1628;padding:10px;text-align:center;color:${data.overall_pct>=75?"#86EFAC":"#FCA5A5"};font-size:15px;font-weight:900;">Overall: ${data.overall_pct}% &nbsp;|&nbsp; Present ${data.total_present} / ${data.total_strength}</td>
+      </tr></tfoot>
+    </table></div>
+    <div style="display:flex;justify-content:space-between;margin-top:50px;">
+      <div style="text-align:center;font-size:11.5px;color:#6B7280;"><div style="border-top:1px solid #1B2233;margin-bottom:5px;width:160px;"></div>Prepared by</div>
+      <div style="text-align:center;font-size:11.5px;color:#6B7280;"><div style="border-top:1px solid #1B2233;margin-bottom:5px;width:160px;"></div>HOD / Class Coordinator</div>
+      <div style="text-align:center;font-size:11.5px;color:#6B7280;"><div style="border-top:1px solid #1B2233;margin-bottom:5px;width:160px;"></div>Principal</div>
+    </div>
+    <div class="no-print" style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn-print" onclick="window.print()">&#128424; Print / Save as PDF</button>
+      <a href="/api/report/date/excel?date=${reportDate}&session=${sessMode}&section=${encodeURIComponent(secFilter)}" style="text-decoration:none">
+        <button class="btn-green" type="button">&#128202; Download Excel</button>
+      </a>
+    </div>
+  </div>`;
+}
+
+/* ── Date Range Report — hour & day based, printable, Excel export, % filter ── */
+let rangeFilterPct = "";
+let rangeFilterMode = "highlight";
+
+async function runRangeReport(){
+  const out=document.getElementById("repOut");out.innerHTML=`<div class="empty">Loading…</div>`;
+  const data=await api(`/api/report/range?section=${encodeURIComponent(ST.rep.section)}&from=${ST.rep.from}&to=${ST.rep.to}`);
+  if(!data){out.innerHTML=`<div class="empty">Failed.</div>`;return;}
+  renderRangeReport(data);
+}
+
+function renderRangeReport(data){
+  const out=document.getElementById("repOut");
+  const allRows=data.rows;
+  const minPct = rangeFilterPct!=="" ? parseFloat(rangeFilterPct) : null;
+  const rows = (minPct!==null && rangeFilterMode==="only")
+    ? allRows.filter(r=>r.hour_pct!==null && r.hour_pct<minPct)
+    : allRows;
+
+  out.innerHTML=`
+  <div class="card no-print">
+    <div class="row">
+      <div class="f"><label class="lbl">Show attendance below %</label>
+        <input type="number" id="pctFilterInput" min="0" max="100" step="1" placeholder="e.g. 75" value="${esc(rangeFilterPct)}"></div>
+      <div class="f"><label class="lbl">Filter mode</label>
+        <select id="pctFilterMode">
+          <option value="highlight"${rangeFilterMode==="highlight"?" selected":""}>Show all — highlight below %</option>
+          <option value="only"${rangeFilterMode==="only"?" selected":""}>Show only students below %</option>
+        </select></div>
+      <div style="align-self:flex-end"><button class="btn-ghost" id="applyFilterBtn">Apply Filter</button></div>
+    </div>
+  </div>
+  <div class="card" id="printReport">
+    ${buildReportHeading(data.from, "", data.section, "Attendance Report — Date Range", "Period : "+fmtDate(data.from)+" to "+fmtDate(data.to))}
+    <div style="text-align:center;font-size:12px;color:#6B7280;margin:-10px 0 16px;">
+      Working Days: <strong>${data.working_days}</strong> &nbsp;|&nbsp;
+      FN Hours/day: <strong>${data.fn_hours}</strong> &nbsp;|&nbsp;
+      AN Hours/day: <strong>${data.an_hours}</strong> &nbsp;|&nbsp;
+      Day counts as Present only if BOTH FN &amp; AN attended
+      ${minPct!==null?`<br>Filter: ${rangeFilterMode==="only"?"Showing only":"Highlighting"} students below <strong>${minPct}%</strong> (hour basis)`:""}
+    </div>
+    <div class="tbl-wrap"><table style="border:1px solid #ccc;font-size:12.5px;width:100%;">
+      <thead><tr style="background:#16213E;color:#fff;">
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#fff;">S.No</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#fff;">Register No.</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#fff;text-align:left;">Name</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#A8D8F0;text-align:center;">Hours<br>Present</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#fff;text-align:center;">Total<br>Hours</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#fff;text-align:center;">Hours&nbsp;%</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#A8D8C8;text-align:center;">Days<br>Present</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#fff;text-align:center;">Total<br>Days</th>
+        <th style="border:1px solid #2a3a5f;padding:8px;color:#fff;text-align:center;">Days&nbsp;%</th>
+      </tr></thead>
+      <tbody>${rows.length===0?`<tr><td colspan="9" style="text-align:center;padding:24px;color:#9CA3AF;">No students match the filter.</td></tr>`:rows.map(r=>{
+        const below = minPct!==null && r.hour_pct!==null && r.hour_pct<minPct;
+        const rowBg = below ? "#FBEAEC" : "#fff";
+        return `<tr style="background:${rowBg}">
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;color:#6B7280;">${r.sno}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;font-family:'Courier New',monospace;font-weight:600;">${esc(r.roll)}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;">${esc(r.name)}${below?' <span style="color:#B23A48;font-weight:700;font-size:11px;">(BELOW)</span>':""}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;font-family:'Courier New',monospace;">${r.hours_present}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;font-family:'Courier New',monospace;">${r.hours_total}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;font-weight:800;font-family:'Courier New',monospace;color:${below?"#B23A48":(r.hour_pct>=75?"#1E7A52":r.hour_pct>=60?"#A05A10":"#B23A48")};">${r.hour_pct!==null?r.hour_pct+"%":"—"}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;font-family:'Courier New',monospace;">${r.days_present}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;font-family:'Courier New',monospace;">${r.days_total}</td>
+          <td style="border:1px solid #ddd;padding:7px 8px;text-align:center;font-weight:700;font-family:'Courier New',monospace;color:${r.day_pct!==null&&r.day_pct>=75?"#1E7A52":"#A05A10"};">${r.day_pct!==null?r.day_pct+"%":"—"}</td>
+        </tr>`;
+      }).join("")}</tbody>
+    </table></div>
+    <div style="display:flex;justify-content:space-between;margin-top:50px;">
+      <div style="text-align:center;font-size:11.5px;color:#6B7280;"><div style="border-top:1px solid #1B2233;margin-bottom:5px;width:160px;"></div>Class Adviser</div>
+      <div style="text-align:center;font-size:11.5px;color:#6B7280;"><div style="border-top:1px solid #1B2233;margin-bottom:5px;width:160px;"></div>HOD</div>
+    </div>
+    <div class="no-print" style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn-print" onclick="window.print()">&#128424; Print / Save as PDF</button>
+      <a href="/api/report/range/excel?section=${encodeURIComponent(data.section)}&from=${data.from}&to=${data.to}${minPct!==null?`&min_pct=${minPct}&filter_mode=${rangeFilterMode}`:""}" style="text-decoration:none">
+        <button class="btn-green" type="button">&#128202; Download Excel (this class)</button>
+      </a>
+      <a href="/api/report/range/excel-all?from=${data.from}&to=${data.to}${minPct!==null?`&min_pct=${minPct}&filter_mode=${rangeFilterMode}`:""}" style="text-decoration:none">
+        <button class="btn-gold" type="button">&#128202; Download Excel (all classes)</button>
+      </a>
+    </div>
+  </div>`;
+
+  document.getElementById("applyFilterBtn").addEventListener("click",()=>{
+    rangeFilterPct = document.getElementById("pctFilterInput").value.trim();
+    rangeFilterMode = document.getElementById("pctFilterMode").value;
+    renderRangeReport(data);
+  });
+}
+
+/* ══ MARKS ══ */
+let sgPanel=null; // null | {mode:"new"} | {mode:"edit", id}
+
+async function loadSubjectGroups(){
+  const d=await api("/api/subject-groups");
+  subjectGroups=d||[];
+}
+function subjectsForSection(sec){
+  const g=subjectGroups.find(g=>g.sections.includes(sec));
+  return g?g.subjects:[];
+}
+async function pgMarks(c){
+  await loadSubjectGroups();
+  const subs=subjectsForSection(ST.marks.section);
+  if(!subs.find(s=>s.code===ST.marks.subject)) ST.marks.subject=subs[0]?subs[0].code:"";
+  const isComponent=!!ST.marks.subject;
+  c.innerHTML=`
+  <div class="g2">
+    <div class="card"><h3>Exam Configuration</h3><div class="row">
+      <div class="f"><label class="lbl">Select Exam</label><select id="examSel">${config.exams.map(e=>`<option value="${e}"${e===ST.marks.exam?" selected":""}>${e}</option>`).join("")}</select></div>
+      <div class="f"><label class="lbl">Add New Exam</label><input type="text" id="newExam" placeholder="e.g. CA3, Semester Exam"></div>
+      <div style="align-self:flex-end"><button class="btn-ghost" id="addExamBtn">+ Add</button></div>
+    </div></div>
+    <div class="card"><h3>Entry Settings</h3><div class="row">
+      <div class="f"><label class="lbl">Section</label><select id="markSec">${SECTIONS.map(s=>`<option value="${s}"${s===ST.marks.section?" selected":""}>${s}</option>`).join("")}</select></div>
+      <div class="f"><label class="lbl">Subject</label><select id="markSubj">${subs.length?subs.map(s=>`<option value="${esc(s.code)}"${s.code===ST.marks.subject?" selected":""}>${esc(s.name)} (${esc(s.code)})</option>`).join(""):`<option value="">General — no subjects configured</option>`}</select></div>
+      ${isComponent?"":`<div style="width:130px"><label class="lbl">Maximum Marks</label><input type="number" id="maxM" value="${ST.marks.max}" min="1" max="200"></div>`}
+    </div></div>
+  </div>
+  ${curRole==="admin"?`<div id="sgCardWrap">${renderSubjectGroupsCard()}</div>`:""}
+  <div class="card">
+    <div class="ctr"><h3 id="marksHead">${marksHeadHtml()}</h3>${isComponent?`<button class="btn-ghost btn-sm" id="exportMarksBtn" type="button">&#11015; Export Excel</button>`:""}</div>
+    ${isComponent?`<div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:14px">
+      <div style="width:95px"><label class="lbl">Test Max</label><input type="number" id="testMaxInp" min="1" max="500"></div>
+      <div style="width:120px"><label class="lbl">Assignment Max</label><input type="number" id="assignMaxInp" min="0" max="100"></div>
+      <div style="width:140px"><label class="lbl">Component A Label</label><input type="text" id="compALabelInp" placeholder="e.g. Seminar"></div>
+      <div style="width:85px"><label class="lbl">A Max</label><input type="number" id="compAMaxInp" min="0" max="100"></div>
+      <div style="width:140px"><label class="lbl">Component B Label</label><input type="text" id="compBLabelInp" placeholder="e.g. Quiz"></div>
+      <div style="width:85px"><label class="lbl">B Max</label><input type="number" id="compBMaxInp" min="0" max="100"></div>
+    </div>
+    <p class="hint" style="margin-bottom:14px">Test is auto-scaled to 60 points no matter its max. Total = Scaled (60) + Assignment + Component A + Component B. An entry can never exceed its column's max. Ticking <b>AB</b> removes only the written-test score for that student — Assignment / Component A / Component B still count and are never zeroed.</p>`:""}
+    <div id="marksList"><div class="empty">Loading…</div></div>
+    <div id="resultSummary" class="hint" style="margin-top:10px;font-weight:700"></div>
+    <div class="divider"></div>
+    <div class="row"><button class="btn-navy" id="saveMarksBtn">Save Marks</button><span id="marksMsg" class="hint"></span></div>
+  </div>
+  ${renderSlowLearnersCard()}
+  ${renderConsolidatedCard()}`;
+  document.getElementById("examSel").addEventListener("change",e=>{ST.marks.exam=e.target.value;renderPage();});
+  document.getElementById("markSec").addEventListener("change",e=>{ST.marks.section=e.target.value;ST.marks.subject="";renderPage();});
+  document.getElementById("markSubj").addEventListener("change",e=>{ST.marks.subject=e.target.value;renderPage();});
+  const maxInp=document.getElementById("maxM"); if(maxInp) maxInp.addEventListener("change",e=>{ST.marks.max=+e.target.value||50;loadAndRenderMarks();});
+  document.getElementById("addExamBtn").addEventListener("click",addExam);
+  document.getElementById("saveMarksBtn").addEventListener("click",saveMarks);
+  const expBtn=document.getElementById("exportMarksBtn");
+  if(expBtn) expBtn.addEventListener("click",()=>{window.open(`/api/marks/export?section=${encodeURIComponent(ST.marks.section)}&exam=${encodeURIComponent(ST.marks.exam)}&subject=${encodeURIComponent(ST.marks.subject)}`,"_blank");});
+  if(curRole==="admin") wireSgCard();
+  wireSlowLearnersCard();
+  wireConsolidatedCard();
+  await loadAndRenderMarks();
+}
+function marksHeadHtml(){
+  const subs=subjectsForSection(ST.marks.section);
+  const subj=subs.find(s=>s.code===ST.marks.subject);
+  return `${esc(ST.marks.exam)} — ${chip(ST.marks.section)}${subj?` — ${esc(subj.name)} (${esc(subj.code)})`:""}`;
+}
+function refreshMarkSubjectOptions(){
+  const sel=document.getElementById("markSubj");if(!sel)return;
+  const subs=subjectsForSection(ST.marks.section);
+  if(!subs.find(s=>s.code===ST.marks.subject)) ST.marks.subject=subs[0]?subs[0].code:"";
+  sel.innerHTML=subs.length?subs.map(s=>`<option value="${esc(s.code)}"${s.code===ST.marks.subject?" selected":""}>${esc(s.name)} (${esc(s.code)})</option>`).join(""):`<option value="">General — no subjects configured</option>`;
+}
+function updMarksHead(){const h=document.getElementById("marksHead");if(h)h.innerHTML=marksHeadHtml();}
+async function addExam(){const name=document.getElementById("newExam").value.trim();if(!name)return;const res=await api("/api/config/exams",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})});if(res){config=res;ST.marks.exam=name;toast(`Exam "${name}" added`);renderPage();}}
+function mKey(sec,exam,subj){return`${sec}||${exam}||${subj||""}`;}
+async function loadAndRenderMarks(){
+  const k=mKey(ST.marks.section,ST.marks.exam,ST.marks.subject);
+  if(!marksCache[k]){const d=await api(`/api/marks?section=${encodeURIComponent(ST.marks.section)}&exam=${encodeURIComponent(ST.marks.exam)}&subject=${encodeURIComponent(ST.marks.subject||"")}`);marksCache[k]=d||{};}
+  renderMarksList(marksCache[k]);
+}
+function renderMarksList(data){
+  const wrap=document.getElementById("marksList");if(!wrap)return;
+  const ss=students.filter(s=>s.section===ST.marks.section).sort((a,b)=>a.roll.localeCompare(b.roll));
+  if(!ss.length){wrap.innerHTML=`<div class="empty">No students in ${esc(ST.marks.section)}.</div>`;const rs=document.getElementById("resultSummary");if(rs)rs.textContent="";return;}
+  if(ST.marks.subject){
+    renderComponentMarksList(wrap,ss,data);
+  } else {
+    wrap.innerHTML=`<table><thead><tr><th>S.No</th><th>Register No.</th><th>Name</th><th style="width:150px">Marks (out of ${ST.marks.max})</th></tr></thead>
+    <tbody>${ss.map((s,i)=>{const v=data[s.id]!==undefined?data[s.id]:"";return`<tr>
+      <td style="color:#6B7280">${i+1}</td><td style="font-family:'Courier New',monospace;font-weight:600">${esc(s.roll)}</td><td>${esc(s.name)}</td>
+      <td><input type="number" min="0" max="${ST.marks.max}" value="${v}" data-sid="${s.id}" class="mk-inp" style="width:100px"></td></tr>`;}).join("")}</tbody></table>`;
+    wrap.querySelectorAll(".mk-inp").forEach(inp=>{inp.addEventListener("input",()=>{const k=mKey(ST.marks.section,ST.marks.exam,ST.marks.subject);if(!marksCache[k])marksCache[k]={};const v=inp.value.trim();if(v==="")delete marksCache[k][inp.dataset.sid];else marksCache[k][inp.dataset.sid]=+v;});});
+    const rs=document.getElementById("resultSummary"); if(rs) rs.textContent="";
+  }
+}
+function renderComponentMarksList(wrap,ss,data){
+  const meta={
+    test_max: (data&&data.test_max)||100,
+    assignment_max: (data&&data.assignment_max)!=null?data.assignment_max:20,
+    component_a_label: (data&&data.component_a_label)||"Seminar",
+    component_a_max: (data&&data.component_a_max)!=null?data.component_a_max:10,
+    component_b_label: (data&&data.component_b_label)||"Quiz",
+    component_b_max: (data&&data.component_b_max)!=null?data.component_b_max:10,
+  };
+  const records=(data&&data.records)||{};
+  const setVal=(id,v)=>{const el=document.getElementById(id); if(el) el.value=v;};
+  setVal("testMaxInp",meta.test_max); setVal("assignMaxInp",meta.assignment_max);
+  setVal("compALabelInp",meta.component_a_label); setVal("compAMaxInp",meta.component_a_max);
+  setVal("compBLabelInp",meta.component_b_label); setVal("compBMaxInp",meta.component_b_max);
+
+  function persistMeta(){
+    const k=mKey(ST.marks.section,ST.marks.exam,ST.marks.subject);
+    if(!marksCache[k]) marksCache[k]={records:{}};
+    Object.assign(marksCache[k],meta);
+  }
+  persistMeta();
+
+  function buildTable(){
+    wrap.innerHTML=`<div class="tbl-wrap"><table><thead><tr>
+      <th>S.No</th><th>Register No.</th><th>Name</th>
+      <th style="width:78px" id="testColHead">Test (${meta.test_max})</th>
+      <th style="width:78px">Scaled (60)</th>
+      <th style="width:78px" id="assignColHead">Assign. (${meta.assignment_max})</th>
+      <th style="width:90px" id="compAColHead">${esc(meta.component_a_label||"Comp A")} (${meta.component_a_max})</th>
+      <th style="width:90px" id="compBColHead">${esc(meta.component_b_label||"Comp B")} (${meta.component_b_max})</th>
+      <th style="width:78px">Total</th><th style="width:52px">AB</th><th style="width:65px">Result</th>
+    </tr></thead><tbody>
+    ${ss.map((s,i)=>{
+      const rec=records[s.id]||{};
+      const absent=!!rec.absent;
+      const test=rec.test??"",assign=rec.assignment??"",ca=rec.component_a??"",cb=rec.component_b??"";
+      return `<tr data-row-sid="${s.id}">
+        <td style="color:#6B7280">${i+1}</td>
+        <td style="font-family:'Courier New',monospace;font-weight:600">${esc(s.roll)}</td>
+        <td>${esc(s.name)}</td>
+        <td><input type="number" min="0" max="${meta.test_max}" value="${test}" data-field="test" class="mk-c-inp" style="width:64px" ${absent?"disabled":""}></td>
+        <td><span class="mk-scaled" style="color:#6B7280">${absent?"AB":"—"}</span></td>
+        <td><input type="number" min="0" max="${meta.assignment_max}" value="${assign}" data-field="assignment" class="mk-c-inp" style="width:64px"></td>
+        <td><input type="number" min="0" max="${meta.component_a_max}" value="${ca}" data-field="component_a" class="mk-c-inp" style="width:64px"></td>
+        <td><input type="number" min="0" max="${meta.component_b_max}" value="${cb}" data-field="component_b" class="mk-c-inp" style="width:64px"></td>
+        <td><span class="mk-total" style="font-weight:700">—</span></td>
+        <td style="text-align:center"><input type="checkbox" class="mk-ab" ${absent?"checked":""}></td>
+        <td><span class="mk-status"></span></td>
+      </tr>`;
+    }).join("")}
+    </tbody></table></div>`;
+    wrap.querySelectorAll(".mk-c-inp").forEach(inp=>{
+      inp.addEventListener("input",()=>{
+        const mx=parseFloat(inp.getAttribute("max"));
+        if(inp.value!==""&&!isNaN(mx)&&parseFloat(inp.value)>mx) inp.value=mx;
+        if(inp.value!==""&&parseFloat(inp.value)<0) inp.value=0;
+        recalcRow(inp.closest("tr").dataset.rowSid);
+      });
+    });
+    wrap.querySelectorAll(".mk-ab").forEach(chk=>chk.addEventListener("change",()=>recalcRow(chk.closest("tr").dataset.rowSid)));
+    ss.forEach(s=>{ if(records[s.id]) recalcRow(s.id); });
+    updateResultSummary();
+  }
+
+  function recalcRow(sid){
+    const k=mKey(ST.marks.section,ST.marks.exam,ST.marks.subject);
+    if(!marksCache[k]) marksCache[k]={records:{}};
+    if(!marksCache[k].records) marksCache[k].records={};
+    const row=wrap.querySelector(`tr[data-row-sid="${sid}"]`); if(!row) return;
+    const abChk=row.querySelector(".mk-ab");
+    const absent=abChk.checked;
+    const testInp=row.querySelector('[data-field="test"]');
+    testInp.disabled=absent; // Absent removes ONLY the written-test mark
+    const assignInp=row.querySelector('[data-field="assignment"]');
+    const caInp=row.querySelector('[data-field="component_a"]');
+    const cbInp=row.querySelector('[data-field="component_b"]');
+    const scaledEl=row.querySelector(".mk-scaled");
+    const totalEl=row.querySelector(".mk-total");
+    const statusEl=row.querySelector(".mk-status");
+    const assign=parseFloat(assignInp.value)||0;
+    const ca=parseFloat(caInp.value)||0;
+    const cb=parseFloat(cbInp.value)||0;
+    if(absent){
+      marksCache[k].records[sid]={test:null,assignment:assign,component_a:ca,component_b:cb,absent:true};
+      scaledEl.textContent="AB";
+      const total=Math.round((assign+ca+cb)*10)/10;
+      totalEl.textContent=total;
+      statusEl.innerHTML=`<span class="badge bb">AB</span>`;
+      updateResultSummary();return;
+    }
+    const test=parseFloat(testInp.value)||0;
+    const scaled=meta.test_max?Math.round(test*60/meta.test_max*10)/10:0;
+    const total=Math.round((scaled+assign+ca+cb)*10)/10;
+    marksCache[k].records[sid]={test,assignment:assign,component_a:ca,component_b:cb,absent:false};
+    scaledEl.textContent=scaled;
+    totalEl.textContent=total;
+    const passMark=config.pass_mark||50;
+    statusEl.innerHTML=total>=passMark?`<span class="badge bg">Pass</span>`:`<span class="badge bb">Fail</span>`;
+    updateResultSummary();
+  }
+
+  function updateResultSummary(){
+    const recs=(marksCache[mKey(ST.marks.section,ST.marks.exam,ST.marks.subject)]||{}).records||{};
+    let appeared=0,passed=0,absentCt=0;
+    const passMark=config.pass_mark||50;
+    ss.forEach(s=>{
+      const r=recs[s.id]; if(!r) return;
+      if(r.absent){absentCt++;return;}
+      appeared++;
+      const scaled=meta.test_max?Math.round((r.test||0)*60/meta.test_max*10)/10:0;
+      const total=Math.round((scaled+(r.assignment||0)+(r.component_a||0)+(r.component_b||0))*10)/10;
+      if(total>=passMark) passed++;
+    });
+    const pct=appeared?Math.round((passed/appeared)*1000)/10:0;
+    const el=document.getElementById("resultSummary");
+    if(el) el.textContent=`Result: ${passed}/${appeared} passed (${pct}%)  ·  Absent (test): ${absentCt}  ·  Pass mark: ${passMark}/100`;
+  }
+
+  buildTable();
+
+  ["testMaxInp","assignMaxInp","compAMaxInp","compBMaxInp"].forEach(id=>{
+    const el=document.getElementById(id);
+    if(el) el.onchange=()=>{
+      meta.test_max=parseFloat(document.getElementById("testMaxInp").value)||100;
+      meta.assignment_max=parseFloat(document.getElementById("assignMaxInp").value)||0;
+      meta.component_a_max=parseFloat(document.getElementById("compAMaxInp").value)||0;
+      meta.component_b_max=parseFloat(document.getElementById("compBMaxInp").value)||0;
+      persistMeta(); buildTable();
+    };
+  });
+  ["compALabelInp","compBLabelInp"].forEach(id=>{
+    const el=document.getElementById(id);
+    if(el) el.oninput=()=>{
+      meta.component_a_label=document.getElementById("compALabelInp").value;
+      meta.component_b_label=document.getElementById("compBLabelInp").value;
+      persistMeta();
+      const ha=document.getElementById("compAColHead"); if(ha) ha.textContent=`${meta.component_a_label||"Comp A"} (${meta.component_a_max})`;
+      const hb=document.getElementById("compBColHead"); if(hb) hb.textContent=`${meta.component_b_label||"Comp B"} (${meta.component_b_max})`;
+    };
+  });
+}
+async function saveMarks(){
+  const k=mKey(ST.marks.section,ST.marks.exam,ST.marks.subject),btn=document.getElementById("saveMarksBtn");
+  btn.innerHTML=`<span class="spin"></span>Saving…`;
+  let payloadRecords;
+  if(ST.marks.subject){
+    const cached=marksCache[k]||{};
+    payloadRecords={
+      test_max: cached.test_max||100,
+      assignment_max: cached.assignment_max!=null?cached.assignment_max:20,
+      component_a_label: cached.component_a_label||"",
+      component_a_max: cached.component_a_max!=null?cached.component_a_max:10,
+      component_b_label: cached.component_b_label||"",
+      component_b_max: cached.component_b_max!=null?cached.component_b_max:10,
+      records: cached.records||{}
+    };
+  } else {
+    payloadRecords=marksCache[k]||{};
+  }
+  const res=await api("/api/marks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({section:ST.marks.section,exam:ST.marks.exam,subject:ST.marks.subject||"",records:payloadRecords})});
+  btn.textContent="Save Marks";if(res&&res.ok){document.getElementById("marksMsg").textContent="Saved ✓";toast(`Marks saved: ${ST.marks.exam} — ${ST.marks.section}${ST.marks.subject?" — "+ST.marks.subject:""}`);}
+}
+
+/* ══ SLOW LEARNERS REPORT ══ */
+function renderSlowLearnersCard(){
+  return `<div class="card">
+    <h3>Slow Learners Report</h3>
+    <p class="hint" style="margin-bottom:14px">Scans every subject in every section for the selected exam and lists students scoring below your threshold (absentees excluded). Downloads as one Excel file — one sheet per section, plus a summary sheet — for record-keeping and backup.</p>
+    <div class="row">
+      <div class="f"><label class="lbl">Exam</label><select id="slExam">${config.exams.map(e=>`<option value="${e}"${e===ST.marks.exam?" selected":""}>${e}</option>`).join("")}</select></div>
+      <div style="width:150px"><label class="lbl">Below % Threshold</label><input type="number" id="slThreshold" min="1" max="99" value="50"></div>
+      <div style="align-self:flex-end"><button class="btn-gold" id="slGenBtn" type="button">&#11015; Generate Report</button></div>
+    </div>
+  </div>`;
+}
+function wireSlowLearnersCard(){
+  const btn=document.getElementById("slGenBtn"); if(!btn) return;
+  btn.addEventListener("click",()=>{
+    const exam=document.getElementById("slExam").value;
+    const threshold=document.getElementById("slThreshold").value||50;
+    window.open(`/api/marks/slow-learners?exam=${encodeURIComponent(exam)}&threshold=${encodeURIComponent(threshold)}`,"_blank");
+  });
+}
+
+/* ══ CONSOLIDATED SEMESTER MARKLIST ══ */
+function renderConsolidatedCard(){
+  return `<div class="card">
+    <h3>Consolidated Semester Marklist</h3>
+    <p class="hint" style="margin-bottom:14px">One Excel file, one sheet per section — every subject's full exam-wise breakdown (${(config.exams||[]).map(esc).join(", ")}) laid out side by side for every student. Covers the whole semester in a single downloadable backup.</p>
+    <button class="btn-gold" id="consGenBtn" type="button">&#11015; Generate Consolidated Marklist</button>
+  </div>`;
+}
+function wireConsolidatedCard(){
+  const btn=document.getElementById("consGenBtn"); if(!btn) return;
+  btn.addEventListener("click",()=>window.open("/api/marks/consolidated","_blank"));
+}
+
+
+/* ══ SUBJECT GROUPS (admin) ══ */
+function groupSectionsHtml(sections){
+  return sections.length?sections.map(s=>chip(s)).join(" "):'<span class="hint">No sections assigned</span>';
+}
+function renderSubjectGroupsCard(){
+  return `<div class="card">
+    <div class="ctr"><h3>Subject Groups</h3><button class="btn-gold btn-sm" id="sgNewBtn" type="button">+ New Group</button></div>
+    <p class="hint" style="margin-bottom:14px">Define a subject list once for a class (e.g. CSE) and it automatically applies to every section you assign to that group — CSE-A, CSE-B and CSE-C can all share the same subjects. A section can belong to only one group at a time.</p>
+    <div id="sgPanelWrap">${sgPanel?renderSgPanel():""}</div>
+    <div class="divider"></div>
+    <div id="sgListWrap">${renderSgList()}</div>
+  </div>`;
+}
+function renderSgList(){
+  if(!subjectGroups.length) return `<div class="empty">No subject groups yet. Click "+ New Group" to create one.</div>`;
+  return `<table><thead><tr><th>Group</th><th>Sections</th><th>Subjects</th><th style="width:170px"></th></tr></thead><tbody>
+    ${subjectGroups.map(g=>`<tr>
+      <td style="font-weight:700">${esc(g.name)}</td>
+      <td>${groupSectionsHtml(g.sections)}</td>
+      <td>${g.subjects.length} subject${g.subjects.length===1?"":"s"}</td>
+      <td><button class="btn-ghost btn-sm sg-manage" data-id="${g.id}" type="button">Manage</button> <button class="btn-red btn-sm sg-del" data-id="${g.id}" type="button">Delete</button></td>
+    </tr>`).join("")}
+  </tbody></table>`;
+}
+function renderSgPanel(){
+  if(sgPanel.mode==="new"){
+    return `<div class="card" style="background:#FAF9F5;border-style:dashed;margin-bottom:16px">
+      <h3>New Subject Group</h3>
+      <div class="field"><label class="lbl">Group Name</label><input type="text" id="sgName" placeholder="e.g. CSE 2nd Year"></div>
+      <div class="field"><label class="lbl">Sections in this group</label>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">${SECTIONS.map(s=>`<label style="display:flex;align-items:center;gap:5px;border:2px solid #E4E0D8;border-radius:7px;padding:6px 10px;cursor:pointer;font-size:12.5px">
+          <input type="checkbox" class="sg-sec-chk" value="${esc(s)}"> ${esc(s)}</label>`).join("")}</div>
+      </div>
+      <div class="row"><button class="btn-navy" id="sgSaveNewBtn" type="button">Create Group</button><button class="btn-ghost" id="sgCancelBtn" type="button">Cancel</button></div>
+    </div>`;
+  }
+  const g=subjectGroups.find(x=>x.id===sgPanel.id);
+  if(!g){sgPanel=null;return "";}
+  return `<div class="card" style="background:#FAF9F5;border-style:dashed;margin-bottom:16px">
+    <div class="ctr"><h3>${esc(g.name)}</h3><button class="btn-ghost btn-sm" id="sgCancelBtn" type="button">Close</button></div>
+    <div class="field"><label class="lbl">Group Name</label><input type="text" id="sgEditName" value="${esc(g.name)}"></div>
+    <div class="field"><label class="lbl">Sections in this group</label>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">${SECTIONS.map(s=>`<label style="display:flex;align-items:center;gap:5px;border:2px solid #E4E0D8;border-radius:7px;padding:6px 10px;cursor:pointer;font-size:12.5px">
+        <input type="checkbox" class="sg-sec-chk" value="${esc(s)}"${g.sections.includes(s)?" checked":""}> ${esc(s)}</label>`).join("")}</div>
+    </div>
+    <div class="row"><button class="btn-navy btn-sm" id="sgSaveEditBtn" type="button">Save Changes</button></div>
+    <div class="divider"></div>
+    <h3 style="margin-bottom:10px">Subjects (${g.subjects.length})</h3>
+    ${g.subjects.length?`<div class="tbl-wrap"><table><thead><tr><th>Subject</th><th>Code</th><th style="width:60px"></th></tr></thead><tbody>
+      ${g.subjects.map(s=>`<tr><td>${esc(s.name)}</td><td style="font-family:'Courier New',monospace">${esc(s.code)}</td>
+      <td><button class="btn-red btn-sm sg-del-subj" data-code="${esc(s.code)}" type="button">✕</button></td></tr>`).join("")}
+    </tbody></table></div>`:`<div class="empty">No subjects added yet.</div>`}
+    <div class="divider"></div>
+    <div class="row">
+      <div class="f"><label class="lbl">Subject Name</label><input type="text" id="sgSubjName" placeholder="e.g. Data Structures"></div>
+      <div class="f"><label class="lbl">Subject Code</label><input type="text" id="sgSubjCode" placeholder="e.g. CS301"></div>
+      <div style="align-self:flex-end"><button class="btn-ghost" id="sgAddOneBtn" type="button">+ Add</button></div>
+    </div>
+    <div class="field" style="margin-top:14px">
+      <label class="lbl">Bulk Add — one subject per line: Name, Code (applies to every section in this group)</label>
+      <textarea id="sgBulkText" rows="4" placeholder="Data Structures, CS301&#10;Algorithms, CS302&#10;Database Systems, CS303"></textarea>
+      <div style="margin-top:8px"><button class="btn-navy btn-sm" id="sgBulkBtn" type="button">Bulk Add</button><span id="sgBulkMsg" class="hint"></span></div>
+    </div>
+  </div>`;
+}
+function refreshSgCard(){
+  const wrap=document.getElementById("sgCardWrap");if(!wrap)return;
+  wrap.innerHTML=renderSubjectGroupsCard();
+  wireSgCard();
+}
+function wireSgCard(){
+  const wrap=document.getElementById("sgCardWrap");if(!wrap)return;
+  const newBtn=document.getElementById("sgNewBtn");
+  if(newBtn) newBtn.addEventListener("click",()=>{sgPanel={mode:"new"};refreshSgCard();});
+  wrap.querySelectorAll(".sg-manage").forEach(b=>b.addEventListener("click",()=>{sgPanel={mode:"edit",id:b.dataset.id};refreshSgCard();}));
+  wrap.querySelectorAll(".sg-del").forEach(b=>b.addEventListener("click",async()=>{
+    if(!confirm("Delete this subject group? Sections in it will lose their subject list."))return;
+    const res=await api(`/api/subject-groups/${b.dataset.id}`,{method:"DELETE"});
+    if(res){subjectGroups=res.groups;if(sgPanel&&sgPanel.id===b.dataset.id)sgPanel=null;refreshSgCard();refreshMarkSubjectOptions();updMarksHead();toast("Subject group deleted");}
+  }));
+  const cancelBtn=document.getElementById("sgCancelBtn");
+  if(cancelBtn) cancelBtn.addEventListener("click",()=>{sgPanel=null;refreshSgCard();});
+  const saveNewBtn=document.getElementById("sgSaveNewBtn");
+  if(saveNewBtn) saveNewBtn.addEventListener("click",async()=>{
+    const name=document.getElementById("sgName").value.trim();
+    if(!name){toast("Group name required",true);return;}
+    const sections=[...wrap.querySelectorAll(".sg-sec-chk:checked")].map(c=>c.value);
+    const res=await api("/api/subject-groups",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,sections})});
+    if(res&&res.ok){subjectGroups=res.groups;sgPanel={mode:"edit",id:res.groups[res.groups.length-1].id};refreshSgCard();refreshMarkSubjectOptions();updMarksHead();toast(`Group "${name}" created`);}
+    else if(res&&res.error) toast(res.error,true);
+  });
+  const saveEditBtn=document.getElementById("sgSaveEditBtn");
+  if(saveEditBtn) saveEditBtn.addEventListener("click",async()=>{
+    const name=document.getElementById("sgEditName").value.trim();
+    if(!name){toast("Group name required",true);return;}
+    const sections=[...wrap.querySelectorAll(".sg-sec-chk:checked")].map(c=>c.value);
+    const res=await api("/api/subject-groups",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:sgPanel.id,name,sections})});
+    if(res&&res.ok){subjectGroups=res.groups;refreshSgCard();refreshMarkSubjectOptions();updMarksHead();toast("Group updated");}
+    else if(res&&res.error) toast(res.error,true);
+  });
+  const addOneBtn=document.getElementById("sgAddOneBtn");
+  if(addOneBtn) addOneBtn.addEventListener("click",async()=>{
+    const name=document.getElementById("sgSubjName").value.trim();
+    const code=document.getElementById("sgSubjCode").value.trim();
+    if(!name||!code){toast("Subject name and code required",true);return;}
+    const res=await api(`/api/subject-groups/${sgPanel.id}/subjects`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subjects:[{name,code}]})});
+    if(res&&res.ok){
+      const g=subjectGroups.find(x=>x.id===sgPanel.id);if(g)g.subjects=res.subjects;
+      if(res.skipped) toast(`"${code}" already exists in this group`,true); else toast(`Subject "${name}" added`);
+      refreshSgCard();refreshMarkSubjectOptions();updMarksHead();
+    }
+  });
+  const bulkBtn=document.getElementById("sgBulkBtn");
+  if(bulkBtn) bulkBtn.addEventListener("click",async()=>{
+    const text=document.getElementById("sgBulkText").value;
+    if(!text.trim()){toast("Paste at least one subject line",true);return;}
+    bulkBtn.innerHTML=`<span class="spin"></span>Adding…`;
+    const res=await api(`/api/subject-groups/${sgPanel.id}/subjects`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
+    bulkBtn.textContent="Bulk Add";
+    if(res&&res.ok){
+      const g=subjectGroups.find(x=>x.id===sgPanel.id);if(g)g.subjects=res.subjects;
+      document.getElementById("sgBulkMsg").textContent=`Added ${res.added}, skipped ${res.skipped} (duplicate/invalid)`;
+      toast(`${res.added} subject(s) added to ${g?g.name:"group"}`);
+      refreshSgCard();refreshMarkSubjectOptions();updMarksHead();
+    }
+  });
+  wrap.querySelectorAll(".sg-del-subj").forEach(b=>b.addEventListener("click",async()=>{
+    const res=await api(`/api/subject-groups/${sgPanel.id}/subjects/${encodeURIComponent(b.dataset.code)}`,{method:"DELETE"});
+    if(res&&res.ok){
+      const g=subjectGroups.find(x=>x.id===sgPanel.id);if(g)g.subjects=res.subjects;
+      refreshSgCard();refreshMarkSubjectOptions();updMarksHead();toast("Subject removed");
+    }
+  }));
+}
+
+/* ══ SETTINGS ══ */
+async function pgSettings(c){
+  c.innerHTML=`
+  <div class="g2">
+    <div class="card">
+      <h3>Academic Year &amp; Semester</h3>
+      <div class="field"><label class="lbl">Academic Year</label><input type="text" id="ayInput" value="${esc(config.academic_year)}" placeholder="e.g. 2025-2026"><div class="hint">Format: YYYY-YYYY</div></div>
+      <div class="field"><label class="lbl">Semester</label><select id="semInput">
+        <option value="ODD"  ${config.semester==="ODD" ?"selected":""}>ODD Semester (Jul – Nov)</option>
+        <option value="EVEN" ${config.semester==="EVEN"?"selected":""}>EVEN Semester (Jan – May)</option>
+      </select></div>
+      <button class="btn-gold" id="saveSettingsBtn">Save Settings</button>
+      <div id="settingsMsg" class="hint"></div>
+    </div>
+    <div class="card">
+      <h3>Report Heading Preview</h3>
+      <div id="headingPreview" style="border:1px solid #E4E0D8;border-radius:8px;padding:16px;background:#F9F8F5;font-size:12px;"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>College Branding — Name, Department &amp; Logos</h3>
+    <p class="hint" style="margin-bottom:14px">These appear on every printable report and Excel export.</p>
+    <div class="g2">
+      <div class="field"><label class="lbl">College Name</label>
+        <input type="text" id="collegeNameInput" value="${esc(config.college_name||'')}" placeholder="e.g. Hindusthan Institute of Technology"></div>
+      <div class="field"><label class="lbl">Department Name</label>
+        <input type="text" id="deptNameInput" value="${esc(config.department_name||'')}" placeholder="e.g. Department of Science and Humanities"></div>
+    </div>
+    <button class="btn-gold" id="saveBrandingBtn">Save College &amp; Department Name</button>
+    <div id="brandingMsg" class="hint"></div>
+    <div class="divider"></div>
+    <div class="g2">
+      <div>
+        <label class="lbl">Left Logo</label>
+        <div id="leftLogoPreview" style="margin-bottom:8px;">${config.logo_left_url?`<img src="${esc(config.logo_left_url)}" style="height:56px;border:1px solid #E4E0D8;border-radius:6px;padding:4px;">`:'<span class="hint">No logo set</span>'}</div>
+        <div class="row" style="gap:8px;">
+          <input type="file" id="leftLogoFile" accept="image/*" style="flex:1;min-width:140px;">
+          <button class="btn-ghost btn-sm" id="uploadLeftLogoBtn" type="button">Upload</button>
+          ${config.logo_left_url?`<button class="btn-red btn-sm" id="removeLeftLogoBtn" type="button">Remove</button>`:""}
+        </div>
+        <div class="field" style="margin-top:8px;"><label class="lbl">Or paste Image URL</label>
+          <input type="text" id="leftLogoUrl" value="${(config.logo_left_url||'').startsWith('http')?esc(config.logo_left_url):''}" placeholder="https://..."></div>
+        <button class="btn-ghost btn-sm" id="saveLeftLogoUrlBtn" type="button">Save URL</button>
+      </div>
+      <div>
+        <label class="lbl">Right Logo</label>
+        <div id="rightLogoPreview" style="margin-bottom:8px;">${config.logo_right_url?`<img src="${esc(config.logo_right_url)}" style="height:56px;border:1px solid #E4E0D8;border-radius:6px;padding:4px;">`:'<span class="hint">No logo set</span>'}</div>
+        <div class="row" style="gap:8px;">
+          <input type="file" id="rightLogoFile" accept="image/*" style="flex:1;min-width:140px;">
+          <button class="btn-ghost btn-sm" id="uploadRightLogoBtn" type="button">Upload</button>
+          ${config.logo_right_url?`<button class="btn-red btn-sm" id="removeRightLogoBtn" type="button">Remove</button>`:""}
+        </div>
+        <div class="field" style="margin-top:8px;"><label class="lbl">Or paste Image URL</label>
+          <input type="text" id="rightLogoUrl" value="${(config.logo_right_url||'').startsWith('http')?esc(config.logo_right_url):''}" placeholder="https://..."></div>
+        <button class="btn-ghost btn-sm" id="saveRightLogoUrlBtn" type="button">Save URL</button>
+      </div>
+    </div>
+    <div id="logoMsg" class="hint"></div>
+  </div>
+
+  <div class="card">
+    <div class="ctr">
+      <h3>Manage Sections (Classes)</h3>
+      <span style="font-size:12px;color:#6B7280">${SECTIONS.length} section(s)</span>
+    </div>
+    <p class="hint" style="margin-bottom:14px">Add sections as your college grows, rename them, or remove ones no longer used. Removing a section moves its students to "Unassigned" — they are never deleted.</p>
+    <div class="row" style="margin-bottom:16px;">
+      <div class="f"><label class="lbl">New Section Name</label>
+        <input type="text" id="newSectionInput" placeholder="e.g. CIVIL-A, CSE-D"></div>
+      <div style="align-self:flex-end"><button class="btn-gold" id="addSectionBtn">+ Add Section</button></div>
+    </div>
+    <div id="addSectionMsg" class="hint" style="margin-bottom:10px;"></div>
+    <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>Section</th><th>Students</th><th style="width:260px;"></th></tr></thead>
+      <tbody>${SECTIONS.map(s=>{
+        const cnt=students.filter(st=>st.section===s).length;
+        return `<tr>
+          <td>${chip(s)}</td>
+          <td class="mono">${cnt}</td>
+          <td>
+            <div class="row" style="gap:6px;">
+              <input type="text" class="renameInput" data-old="${esc(s)}" value="${esc(s)}" style="max-width:140px;">
+              <button class="btn-ghost btn-sm renameBtn" data-old="${esc(s)}" type="button">Rename</button>
+              <button class="btn-red btn-sm deleteSecBtn" data-name="${esc(s)}" type="button">Delete</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join("")}</tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Hours Configuration — for Hour &amp; Day based Attendance Reports</h3>
+    <p class="hint" style="margin-bottom:14px">
+      Used to calculate hour-based attendance % in the Date Range report.
+      A day is counted as "present" only when the student is present in BOTH FN and AN.
+    </p>
+    <div class="row">
+      <div class="f"><label class="lbl">FN Hours per Day</label>
+        <input type="number" id="fnHoursInput" min="0.5" step="0.5" value="${esc(config.fn_hours||4)}"></div>
+      <div class="f"><label class="lbl">AN Hours per Day</label>
+        <input type="number" id="anHoursInput" min="0.5" step="0.5" value="${esc(config.an_hours||3)}"></div>
+      <div class="f"><label class="lbl">Total Hours per Day</label>
+        <input type="text" id="totalHoursDisplay" value="${(parseFloat(config.fn_hours||4)+parseFloat(config.an_hours||3))}" disabled style="background:#F4F3EF;color:#6B7280;"></div>
+      <div style="align-self:flex-end"><button class="btn-gold" id="saveHoursBtn">Save Hours</button></div>
+    </div>
+    <div id="hoursMsg" class="hint"></div>
+  </div>
+  <div class="card">
+    <h3>CA Marks Configuration</h3>
+    <p class="hint" style="margin-bottom:14px">
+      The passing mark (out of 100) used to compute Result % and Pass/Fail status on marks reports.
+    </p>
+    <div class="row">
+      <div class="f"><label class="lbl">Pass Mark (out of 100)</label>
+        <input type="number" id="passMarkInput" min="0" max="100" value="${esc(config.pass_mark??50)}"></div>
+      <div style="align-self:flex-end"><button class="btn-gold" id="savePassMarkBtn">Save</button></div>
+    </div>
+    <div id="passMarkMsg" class="hint"></div>
+  </div>`;
+  updatePreview();
+  document.getElementById("ayInput").addEventListener("input",updatePreview);
+  document.getElementById("semInput").addEventListener("change",updatePreview);
+  document.getElementById("saveSettingsBtn").addEventListener("click",saveAYSem);
+  document.getElementById("saveHoursBtn").addEventListener("click",saveHours);
+  document.getElementById("fnHoursInput").addEventListener("input",updateTotalHoursDisplay);
+  document.getElementById("anHoursInput").addEventListener("input",updateTotalHoursDisplay);
+  document.getElementById("savePassMarkBtn").addEventListener("click",savePassMark);
+
+  // Branding
+  document.getElementById("saveBrandingBtn").addEventListener("click",saveBranding);
+  document.getElementById("uploadLeftLogoBtn").addEventListener("click",()=>uploadLogo("left"));
+  document.getElementById("uploadRightLogoBtn").addEventListener("click",()=>uploadLogo("right"));
+  document.getElementById("saveLeftLogoUrlBtn").addEventListener("click",()=>saveLogoUrl("left"));
+  document.getElementById("saveRightLogoUrlBtn").addEventListener("click",()=>saveLogoUrl("right"));
+  document.getElementById("removeLeftLogoBtn")?.addEventListener("click",()=>removeLogo("left"));
+  document.getElementById("removeRightLogoBtn")?.addEventListener("click",()=>removeLogo("right"));
+
+  // Sections manager
+  document.getElementById("addSectionBtn").addEventListener("click",addSection);
+  document.querySelectorAll(".renameBtn").forEach(btn=>{
+    btn.addEventListener("click",()=>renameSection(btn.dataset.old));
+  });
+  document.querySelectorAll(".deleteSecBtn").forEach(btn=>{
+    btn.addEventListener("click",()=>deleteSection(btn.dataset.name));
+  });
+}
+function updateTotalHoursDisplay(){
+  const fn=parseFloat(document.getElementById("fnHoursInput").value)||0;
+  const an=parseFloat(document.getElementById("anHoursInput").value)||0;
+  document.getElementById("totalHoursDisplay").value=(fn+an).toString();
+}
+async function saveHours(){
+  const fn=parseFloat(document.getElementById("fnHoursInput").value);
+  const an=parseFloat(document.getElementById("anHoursInput").value);
+  const msg=document.getElementById("hoursMsg");
+  if(!fn||fn<=0||!an||an<=0){toast("Enter valid hour values greater than 0",true);return;}
+  const res=await api("/api/config/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({fn_hours:fn,an_hours:an})});
+  if(res){config=res;msg.textContent=`Saved ✓ — FN: ${fn}h, AN: ${an}h, Total: ${fn+an}h/day`;toast("Hours configuration saved");}
+}
+async function savePassMark(){
+  const pm=parseFloat(document.getElementById("passMarkInput").value);
+  const msg=document.getElementById("passMarkMsg");
+  if(isNaN(pm)||pm<0||pm>100){toast("Enter a pass mark between 0 and 100",true);return;}
+  const res=await api("/api/config/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pass_mark:pm})});
+  if(res){config=res;msg.textContent=`Saved ✓ — Pass mark set to ${pm}/100`;toast("Pass mark updated");}
+}
+function updatePreview(){
+  const ay=(document.getElementById("ayInput")?.value||config.academic_year).trim();
+  const sem=document.getElementById("semInput")?.value||config.semester;
+  const college=esc(config.college_name||"Hindusthan Institute of Technology");
+  const dept=esc(config.department_name||"");
+  const p=document.getElementById("headingPreview");if(!p)return;
+  p.innerHTML=`<div style="text-align:center;line-height:2;">
+    <div style="font-weight:900;font-size:12px;color:#16213E;text-transform:uppercase;">${college}</div>
+    ${dept?`<div style="font-weight:700;font-size:11.5px;text-transform:uppercase;">${dept}</div>`:""}
+    <div style="font-size:11.5px;">Academic Year ${esc(ay)} — First Year (${esc(sem)} Semester)</div>
+    <div style="font-weight:800;font-size:12px;text-transform:uppercase;">Absentees Report</div>
+    <div style="font-size:11px;color:#6B7280;">Date : DD Mon YYYY &nbsp;|&nbsp; Session : FN / AN</div>
+  </div>`;
+}
+
+/* ── Branding: college name, department, logos ── */
+async function saveBranding(){
+  const name=document.getElementById("collegeNameInput").value.trim();
+  const dept=document.getElementById("deptNameInput").value.trim();
+  const msg=document.getElementById("brandingMsg");
+  if(!name){toast("Enter college name",true);return;}
+  const res=await api("/api/config/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({college_name:name,department_name:dept})});
+  if(res){config=res;updatePreview();msg.textContent="Saved ✓";toast("College branding saved");}
+}
+async function uploadLogo(side){
+  const fileInput=document.getElementById(side==="left"?"leftLogoFile":"rightLogoFile");
+  const file=fileInput.files[0];
+  if(!file){toast("Choose a file first",true);return;}
+  const fd=new FormData();fd.append("side",side);fd.append("file",file);
+  const res=await api("/api/logo/upload",{method:"POST",body:fd});
+  if(res&&res.ok){
+    config[`logo_${side}_url`]=res.url;
+    toast(`${side==="left"?"Left":"Right"} logo uploaded`);
+    await pgSettings(document.getElementById("content"));
+  } else {
+    toast(res?.error||"Upload failed",true);
+  }
+}
+async function saveLogoUrl(side){
+  const url=document.getElementById(side==="left"?"leftLogoUrl":"rightLogoUrl").value.trim();
+  if(!url){toast("Paste an image URL first",true);return;}
+  const res=await api("/api/config/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[`logo_${side}_url`]:url})});
+  if(res){config=res;toast(`${side==="left"?"Left":"Right"} logo URL saved`);await pgSettings(document.getElementById("content"));}
+}
+async function removeLogo(side){
+  if(!confirm(`Remove the ${side} logo?`))return;
+  const res=await api(`/api/logo/${side}`,{method:"DELETE"});
+  if(res&&res.ok){config[`logo_${side}_url`]="";toast(`${side==="left"?"Left":"Right"} logo removed`);await pgSettings(document.getElementById("content"));}
+}
+
+/* ── Sections manager ── */
+async function refreshSections(){
+  const secs=await api("/api/sections");
+  if(secs&&secs.length)SECTIONS=secs;
+}
+async function addSection(){
+  const name=document.getElementById("newSectionInput").value.trim();
+  const msg=document.getElementById("addSectionMsg");
+  if(!name){toast("Enter a section name",true);return;}
+  const res=await api("/api/sections",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})});
+  if(!res)return;
+  if(res.ok){
+    SECTIONS=res.sections;
+    toast(`Section "${name}" added`);
+    document.getElementById("newSectionInput").value="";
+    await pgSettings(document.getElementById("content"));
+  } else {
+    msg.textContent=res.error||"Failed";toast(res.error||"Failed",true);
+  }
+}
+async function renameSection(oldName){
+  const wrap=document.querySelector(`.renameInput[data-old="${CSS.escape(oldName)}"]`);
+  const newName=wrap?wrap.value.trim():"";
+  if(!newName||newName===oldName){return;}
+  if(!confirm(`Rename "${oldName}" to "${newName}"? All students in this section will be updated.`))return;
+  const res=await api("/api/sections/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({old_name:oldName,new_name:newName})});
+  if(!res)return;
+  if(res.ok){
+    SECTIONS=res.sections;
+    toast(`Renamed to "${newName}" — ${res.students_updated} student(s) updated`);
+    await loadStudents();
+    await pgSettings(document.getElementById("content"));
+  } else {
+    toast(res.error||"Rename failed",true);
+  }
+}
+async function deleteSection(name){
+  const cnt=students.filter(s=>s.section===name).length;
+  const warnMsg=cnt>0
+    ? `Delete section "${name}"? ${cnt} student(s) will be moved to "Unassigned".`
+    : `Delete section "${name}"? It has no students.`;
+  if(!confirm(warnMsg))return;
+  const res=await api(`/api/sections/${encodeURIComponent(name)}`,{method:"DELETE"});
+  if(!res)return;
+  if(res.ok){
+    SECTIONS=res.sections;
+    toast(`Section "${name}" deleted${res.students_moved?` — ${res.students_moved} student(s) moved to Unassigned`:""}`);
+    await loadStudents();
+    await pgSettings(document.getElementById("content"));
+  } else {
+    toast(res.error||"Delete failed",true);
+  }
+}
+async function saveAYSem(){
+  const ay=document.getElementById("ayInput").value.trim(),sem=document.getElementById("semInput").value;
+  if(!ay){toast("Enter academic year",true);return;}
+  const res=await api("/api/config/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({academic_year:ay,semester:sem})});
+  if(res){config=res;updateSemBadge();document.getElementById("settingsMsg").textContent="Saved ✓";toast(`AY ${ay} · ${sem} SEM saved`);}
+}
+
+/* ══ ADMIN PANEL ══ */
+async function pgAdmin(c){
+  if(curRole!=="admin"){c.innerHTML=`<div class="empty">&#128274; Admin access only.</div>`;return;}
+  const[users,cfg]=await Promise.all([api("/api/admin/users"),api("/api/config")]);
+  if(!users){c.innerHTML=`<div class="empty">Failed.</div>`;return;}
+  if(cfg)config=cfg;
+  const locked=config.remove_locked;
+  c.innerHTML=`
+  <!-- ── Remove Lock Control ── -->
+  <div class="card">
+    <h3>&#128274; Student Remove Button — Global Lock</h3>
+    <p style="font-size:13px;color:#6B7280;margin-bottom:18px;line-height:1.6;">
+      When <strong>locked</strong>, the Remove Student button is hidden from all staff.<br>
+      Admin can always remove students regardless of this setting.
+    </p>
+    <div class="toggle-wrap">
+      <span style="font-size:13px;font-weight:600;color:#6B7280">Unlocked</span>
+      <label class="toggle">
+        <input type="checkbox" id="removeLockToggle" ${locked?"checked":""} onchange="toggleRemoveLock(this.checked)">
+        <span class="slider"></span>
+      </label>
+      <span style="font-size:13px;font-weight:700;color:${locked?"#B23A48":"#1E7A52"}" id="lockLabel">
+        ${locked?"&#128274; LOCKED — Staff cannot remove students":"&#128275; UNLOCKED — Staff can remove students"}
+      </span>
+    </div>
+    <div id="lockMsg" class="hint"></div>
+  </div>
+
+  <!-- ── Backup Controls ── -->
+  <div class="card">
+    <h3>&#128190; Backup</h3>
+    <div class="bk-row">
+      <div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:4px">&#11015; Download Backup</div>
+        <div style="font-size:12px;color:#6B7280;">Download everything (students, attendance, marks, profiles, photos) as a ZIP right now — good to keep a copy on a USB drive.</div>
+      </div>
+      <a href="/api/backup/download" style="text-decoration:none">
+        <button class="btn-navy btn-sm" type="button">&#11015; Download ZIP</button>
+      </a>
+    </div>
+    <div id="backupStatusMsg" class="hint" style="margin-top:8px;"></div>
+  </div>
+
+  <!-- ── User Management ── -->
+  <div class="g2">
+    <div class="card">
+      <h3>Add Staff Login</h3>
+      <div class="field"><label class="lbl">Full Name</label><input type="text" id="nName" placeholder="e.g. Dr. Priya Sharma"></div>
+      <div class="field"><label class="lbl">Username</label><input type="text" id="nUser" placeholder="e.g. priya (no spaces)"></div>
+      <div class="field"><label class="lbl">Password</label><input type="password" id="nPass" placeholder="Min 6 characters"></div>
+      <div class="field"><label class="lbl">Role</label><select id="nRole"><option value="staff">Staff</option><option value="admin">Admin</option></select></div>
+      <button class="btn-gold" id="addUserBtn">Create Login</button>
+      <div id="addUserMsg" class="hint"></div>
+    </div>
+    <div class="card">
+      <h3>Change Password</h3>
+      <div class="field"><label class="lbl">Select User</label>
+        <select id="pwUser">${users.map(u=>`<option value="${u.username}">${esc(u.name)} (${esc(u.username)})</option>`).join("")}</select></div>
+      <div class="field"><label class="lbl">New Password</label><input type="password" id="newPw" placeholder="Min 6 characters"></div>
+      <button class="btn-navy" id="changePwBtn">Change Password</button>
+      <div id="pwMsg" class="hint"></div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>All Staff Logins (${users.length})</h3>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead>
+      <tbody>${users.map(u=>`<tr>
+        <td style="font-weight:600">${esc(u.name)}</td>
+        <td style="font-family:'Courier New',monospace">${esc(u.username)}</td>
+        <td><span class="badge ${u.role==="admin"?"bw":"bg"}">${u.role.toUpperCase()}</span></td>
+        <td>${u.username==="admin"?`<span style="color:#9CA3AF;font-size:12px">Protected</span>`:`<button class="btn-red btn-sm" onclick="delUser('${u.username}')">Remove</button>`}</td>
+      </tr>`).join("")}</tbody>
+    </table></div>
+  </div>`;
+  document.getElementById("addUserBtn").addEventListener("click",addUser);
+  document.getElementById("changePwBtn").addEventListener("click",changePw);
+  loadBackupStatus();
+}
+
+async function toggleRemoveLock(locked){
+  const res=await api("/api/admin/remove-lock",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({locked})});
+  if(res&&res.ok){
+    config.remove_locked=locked;
+    document.getElementById("lockLabel").style.color=locked?"#B23A48":"#1E7A52";
+    document.getElementById("lockLabel").innerHTML=locked?"&#128274; LOCKED — Staff cannot remove students":"&#128275; UNLOCKED — Staff can remove students";
+    document.getElementById("lockMsg").textContent=locked?"Remove button hidden from all staff.":"Remove button visible to all staff.";
+    toast(locked?"Remove button locked for staff":"Remove button unlocked for staff");
+  }
+}
+
+async function loadBackupStatus(){
+  const el=document.getElementById("backupStatusMsg");
+  if(!el)return;
+  const res=await api("/api/backup/status");
+  if(!res)return;
+  el.innerHTML=`Currently in the database: <strong>${res.students?"✓":"✗"} students</strong> &nbsp;|&nbsp; ${res.attendance_files} attendance files &nbsp;|&nbsp; ${res.marks_files} marks files &nbsp;|&nbsp; ${res.endsem_files} end-sem results &nbsp;|&nbsp; ${res.student_profiles} student profiles`;
+}
+async function addUser(){
+  const name=document.getElementById("nName").value.trim(),username=document.getElementById("nUser").value.trim().toLowerCase(),password=document.getElementById("nPass").value.trim(),role=document.getElementById("nRole").value;
+  const msg=document.getElementById("addUserMsg");
+  if(!name||!username||!password){toast("All fields required",true);return;}
+  if(password.length<6){toast("Password min 6 characters",true);return;}
+  if(/\s/.test(username)){toast("Username cannot have spaces",true);return;}
+  const res=await api("/api/admin/users",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,username,password,role})});
+  if(!res)return;
+  if(res.ok){toast(`Login created for ${name}`);msg.textContent="Created.";document.getElementById("nName").value="";document.getElementById("nUser").value="";document.getElementById("nPass").value="";await pgAdmin(document.getElementById("content"));}
+  else{msg.textContent=res.error||"Failed";toast(res.error||"Failed",true);}
+}
+async function delUser(uname){
+  if(!confirm(`Remove login for "${uname}"?`))return;
+  await api(`/api/admin/users/${uname}`,{method:"DELETE"});
+  toast(`${uname} removed`);await pgAdmin(document.getElementById("content"));
+}
+async function changePw(){
+  const uname=document.getElementById("pwUser").value,pw=document.getElementById("newPw").value.trim(),msg=document.getElementById("pwMsg");
+  if(!pw||pw.length<6){toast("Password min 6 characters",true);return;}
+  const res=await api(`/api/admin/users/${uname}/password`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:pw})});
+  if(res&&res.ok){msg.textContent="Password changed ✓";document.getElementById("newPw").value="";toast(`Password updated for ${uname}`);}
+}
+
+/* ══ BOOT ══ */
+(async function init(){
+  const ok=await checkAuth();if(!ok)return;
+  const[studs,cfg,secs]=await Promise.all([api("/api/students"),api("/api/config"),api("/api/sections")]);
+  if(studs)students=studs;
+  if(cfg){config=cfg;ST.marks.exam=cfg.exams[0]||"CA1";}
+  if(secs&&secs.length)SECTIONS=secs;
+  updateSemBadge();renderNav();await renderPage();
+  if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}
+})();
+</script>
+</body>
+</html>
