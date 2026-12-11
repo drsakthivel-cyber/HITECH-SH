@@ -7,7 +7,7 @@ Run locally : python3 server.py
 Run on Render: gunicorn server:app --bind 0.0.0.0:$PORT --workers 1 --threads 4
 """
 
-import json, os, re, io, datetime, hashlib, uuid, zipfile, logging
+import json, os, re, io, datetime, hashlib, uuid, zipfile, logging, sqlite3, threading
 from pathlib import Path
 from functools import wraps
 from contextlib import contextmanager
@@ -29,118 +29,224 @@ log = logging.getLogger(__name__)
 # completely unchanged — only the handful of places that touched the filesystem
 # directly (globbing directories, logo uploads, backups) needed updating.
 # ══════════════════════════════════════════════════════════════════════════════
-import psycopg2
-import psycopg2.pool
-from psycopg2.extras import Json as PgJson
-
-DATABASE_URL = os.environ.get("DATABASE_URL", "")
-
-_pg_pool = None
-def _pool():
-    global _pg_pool
-    if _pg_pool is None:
-        if not DATABASE_URL:
-            raise RuntimeError(
-                "DATABASE_URL is not set. This app stores all data in PostgreSQL — "
-                "set the DATABASE_URL environment variable to your Postgres connection string."
-            )
-        dsn = DATABASE_URL.replace("postgres://", "postgresql://", 1)
-        _pg_pool = psycopg2.pool.ThreadedConnectionPool(1, 10, dsn)
-    return _pg_pool
-
-@contextmanager
-def db_cursor(commit=False):
-    conn = _pool().getconn()
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+USE_POSTGRES = False
+if DATABASE_URL and os.environ.get("USE_LOCAL_SQLITE", "") != "1":
     try:
-        cur = conn.cursor()
+        import psycopg2
+        import psycopg2.pool
+        from psycopg2.extras import Json as PgJson
+        USE_POSTGRES = True
+    except ImportError:
+        log.warning("psycopg2 not installed; falling back to local SQLite database.")
+
+if USE_POSTGRES:
+    _pg_pool = None
+    def _pool():
+        global _pg_pool
+        if _pg_pool is None:
+            dsn = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+            _pg_pool = psycopg2.pool.ThreadedConnectionPool(1, 10, dsn)
+        return _pg_pool
+
+    @contextmanager
+    def db_cursor(commit=False):
+        conn = _pool().getconn()
         try:
-            yield cur
-            if commit:
-                conn.commit()
+            cur = conn.cursor()
+            try:
+                yield cur
+                if commit:
+                    conn.commit()
+            finally:
+                cur.close()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
-            cur.close()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        _pool().putconn(conn)
+            _pool().putconn(conn)
 
-def init_db():
-    """Create tables if they don't exist yet. Safe to call on every startup."""
-    with db_cursor(commit=True) as cur:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS kv_store (
-                key        TEXT PRIMARY KEY,
-                value      JSONB NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS blob_store (
-                key          TEXT PRIMARY KEY,
-                content      BYTEA NOT NULL,
-                content_type TEXT NOT NULL,
-                updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-            )
-        """)
-    log.info("Database ready (kv_store, blob_store tables OK).")
+    def init_db():
+        """Create tables if they don't exist yet. Safe to call on every startup."""
+        with db_cursor(commit=True) as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS kv_store (
+                    key        TEXT PRIMARY KEY,
+                    value      JSONB NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS blob_store (
+                    key          TEXT PRIMARY KEY,
+                    content      BYTEA NOT NULL,
+                    content_type TEXT NOT NULL,
+                    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+            """)
+        log.info("Database ready (PostgreSQL: kv_store, blob_store tables OK).")
 
-def db_get(key, default=None):
-    with db_cursor() as cur:
-        cur.execute("SELECT value FROM kv_store WHERE key = %s", (key,))
-        row = cur.fetchone()
-        return row[0] if row else default
+    def db_get(key, default=None):
+        with db_cursor() as cur:
+            cur.execute("SELECT value FROM kv_store WHERE key = %s", (key,))
+            row = cur.fetchone()
+            return row[0] if row else default
 
-def db_set(key, value):
-    with db_cursor(commit=True) as cur:
-        cur.execute("""
-            INSERT INTO kv_store (key, value, updated_at) VALUES (%s, %s, now())
-            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-        """, (key, PgJson(value)))
+    def db_set(key, value):
+        with db_cursor(commit=True) as cur:
+            cur.execute("""
+                INSERT INTO kv_store (key, value, updated_at) VALUES (%s, %s, now())
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+            """, (key, PgJson(value)))
 
-def db_delete(key):
-    with db_cursor(commit=True) as cur:
-        cur.execute("DELETE FROM kv_store WHERE key = %s", (key,))
-        return cur.rowcount > 0
+    def db_delete(key):
+        with db_cursor(commit=True) as cur:
+            cur.execute("DELETE FROM kv_store WHERE key = %s", (key,))
+            return cur.rowcount > 0
 
-def db_exists(key):
-    with db_cursor() as cur:
-        cur.execute("SELECT 1 FROM kv_store WHERE key = %s", (key,))
-        return cur.fetchone() is not None
+    def db_exists(key):
+        with db_cursor() as cur:
+            cur.execute("SELECT 1 FROM kv_store WHERE key = %s", (key,))
+            return cur.fetchone() is not None
 
-def db_list_keys(prefix):
-    """All kv_store keys starting with prefix, e.g. 'attendance/' or 'endsem/'."""
-    with db_cursor() as cur:
-        cur.execute("SELECT key FROM kv_store WHERE key LIKE %s ORDER BY key", (prefix.replace("%", r"\%") + "%",))
-        return [r[0] for r in cur.fetchall()]
+    def db_list_keys(prefix):
+        """All kv_store keys starting with prefix, e.g. 'attendance/' or 'endsem/'."""
+        with db_cursor() as cur:
+            cur.execute("SELECT key FROM kv_store WHERE key LIKE %s ORDER BY key", (prefix.replace("%", r"\%") + "%",))
+            return [r[0] for r in cur.fetchall()]
 
-def db_all():
-    with db_cursor() as cur:
-        cur.execute("SELECT key, value FROM kv_store ORDER BY key")
-        return {r[0]: r[1] for r in cur.fetchall()}
+    def db_all():
+        with db_cursor() as cur:
+            cur.execute("SELECT key, value FROM kv_store ORDER BY key")
+            return {r[0]: r[1] for r in cur.fetchall()}
 
-def blob_set(key, content, content_type):
-    with db_cursor(commit=True) as cur:
-        cur.execute("""
-            INSERT INTO blob_store (key, content, content_type, updated_at) VALUES (%s, %s, %s, now())
-            ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content,
-                content_type = EXCLUDED.content_type, updated_at = now()
-        """, (key, psycopg2.Binary(content), content_type))
+    def blob_set(key, content, content_type):
+        with db_cursor(commit=True) as cur:
+            cur.execute("""
+                INSERT INTO blob_store (key, content, content_type, updated_at) VALUES (%s, %s, %s, now())
+                ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content,
+                    content_type = EXCLUDED.content_type, updated_at = now()
+            """, (key, psycopg2.Binary(content), content_type))
 
-def blob_get(key):
-    with db_cursor() as cur:
-        cur.execute("SELECT content, content_type FROM blob_store WHERE key = %s", (key,))
-        row = cur.fetchone()
-        return (bytes(row[0]), row[1]) if row else None
+    def blob_get(key):
+        with db_cursor() as cur:
+            cur.execute("SELECT content, content_type FROM blob_store WHERE key = %s", (key,))
+            row = cur.fetchone()
+            return (bytes(row[0]), row[1]) if row else None
 
-def blob_delete_prefix(prefix):
-    with db_cursor(commit=True) as cur:
-        cur.execute("DELETE FROM blob_store WHERE key LIKE %s", (prefix.replace("%", r"\%") + "%",))
+    def blob_delete_prefix(prefix):
+        with db_cursor(commit=True) as cur:
+            cur.execute("DELETE FROM blob_store WHERE key LIKE %s", (prefix.replace("%", r"\%") + "%",))
 
-def blob_list(prefix=""):
-    with db_cursor() as cur:
-        cur.execute("SELECT key FROM blob_store WHERE key LIKE %s ORDER BY key", (prefix.replace("%", r"\%") + "%",))
-        return [r[0] for r in cur.fetchall()]
+    def blob_list(prefix=""):
+        with db_cursor() as cur:
+            cur.execute("SELECT key FROM blob_store WHERE key LIKE %s ORDER BY key", (prefix.replace("%", r"\%") + "%",))
+            return [r[0] for r in cur.fetchall()]
+
+else:
+    # Local development fallback: SQLite in local_data.db when DATABASE_URL is not set.
+    _SQLITE_PATH = str(Path(__file__).parent / "local_data.db")
+    _sqlite_lock = threading.Lock()
+    _sqlite_conn = None
+
+    def _get_sqlite():
+        global _sqlite_conn
+        if _sqlite_conn is None:
+            _sqlite_conn = sqlite3.connect(_SQLITE_PATH, check_same_thread=False)
+        return _sqlite_conn
+
+    @contextmanager
+    def db_cursor(commit=False):
+        with _sqlite_lock:
+            conn = _get_sqlite()
+            cur = conn.cursor()
+            try:
+                yield cur
+                if commit:
+                    conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                cur.close()
+
+    def init_db():
+        with db_cursor(commit=True) as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS kv_store (
+                    key        TEXT PRIMARY KEY,
+                    value      TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS blob_store (
+                    key          TEXT PRIMARY KEY,
+                    content      BLOB NOT NULL,
+                    content_type TEXT NOT NULL,
+                    updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+            """)
+        log.info(f"Database ready (Local SQLite: {_SQLITE_PATH}).")
+
+    def db_get(key, default=None):
+        with db_cursor() as cur:
+            cur.execute("SELECT value FROM kv_store WHERE key = ?", (key,))
+            row = cur.fetchone()
+            return json.loads(row[0]) if row else default
+
+    def db_set(key, value):
+        with db_cursor(commit=True) as cur:
+            cur.execute("""
+                INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, datetime('now'))
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+            """, (key, json.dumps(value, ensure_ascii=False)))
+
+    def db_delete(key):
+        with db_cursor(commit=True) as cur:
+            cur.execute("DELETE FROM kv_store WHERE key = ?", (key,))
+            return cur.rowcount > 0
+
+    def db_exists(key):
+        with db_cursor() as cur:
+            cur.execute("SELECT 1 FROM kv_store WHERE key = ?", (key,))
+            return cur.fetchone() is not None
+
+    def db_list_keys(prefix):
+        with db_cursor() as cur:
+            esc_p = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            cur.execute("SELECT key FROM kv_store WHERE key LIKE ? ESCAPE '\\' ORDER BY key", (esc_p,))
+            return [r[0] for r in cur.fetchall()]
+
+    def db_all():
+        with db_cursor() as cur:
+            cur.execute("SELECT key, value FROM kv_store ORDER BY key")
+            return {r[0]: json.loads(r[1]) for r in cur.fetchall()}
+
+    def blob_set(key, content, content_type):
+        with db_cursor(commit=True) as cur:
+            cur.execute("""
+                INSERT INTO blob_store (key, content, content_type, updated_at) VALUES (?, ?, ?, datetime('now'))
+                ON CONFLICT(key) DO UPDATE SET content = excluded.content,
+                    content_type = excluded.content_type, updated_at = datetime('now')
+            """, (key, sqlite3.Binary(content), content_type))
+
+    def blob_get(key):
+        with db_cursor() as cur:
+            cur.execute("SELECT content, content_type FROM blob_store WHERE key = ?", (key,))
+            row = cur.fetchone()
+            return (bytes(row[0]), row[1]) if row else None
+
+    def blob_delete_prefix(prefix):
+        with db_cursor(commit=True) as cur:
+            esc_p = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            cur.execute("DELETE FROM blob_store WHERE key LIKE ? ESCAPE '\\'", (esc_p,))
+
+    def blob_list(prefix=""):
+        with db_cursor() as cur:
+            esc_p = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            cur.execute("SELECT key FROM blob_store WHERE key LIKE ? ESCAPE '\\' ORDER BY key", (esc_p,))
+            return [r[0] for r in cur.fetchall()]
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 # NOTE: these Path objects are now only used to build *keys* into kv_store (via
@@ -161,6 +267,11 @@ STUDENTS_FILE = DATA / "students.json"
 CONFIG_FILE   = DATA / "config.json"
 USERS_FILE    = DATA / "users.json"
 SUBJECT_GROUPS_FILE = DATA / "subject_groups.json"
+STAFF_FILE     = DATA / "staff.json"
+TIMETABLE_FILE = DATA / "timetable.json"
+SUBS_FILE      = DATA / "substitutions.json"
+IQAC_FILE      = DATA / "iqac_files.json"
+HR_FILE        = DATA / "hr_recruitment.json"
 
 # ── Sections ──────────────────────────────────────────────────────────────────
 DEFAULT_SECTIONS = [
@@ -3269,6 +3380,2318 @@ def id_card_export():
 
     fname = f"HIT_ID_Card_{safe(branch)}.zip"
     return send_file(zip_buf, mimetype="application/zip", as_attachment=True, download_name=fname)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAFF DATABASE
+# ══════════════════════════════════════════════════════════════════════════════
+def _staff_photo_key(sid):
+    return f"staff_photos/{safe(sid)}"
+
+def _has_staff_photo(sid):
+    return blob_get(_staff_photo_key(sid)) is not None
+
+def get_staff_list():
+    staff = load_json(STAFF_FILE, [])
+    return staff if isinstance(staff, list) else []
+
+def save_staff_list(staff):
+    save_json(STAFF_FILE, staff)
+
+@app.route("/api/staff", methods=["GET"])
+@login_required
+def api_staff_list():
+    dept = request.args.get("dept", "").strip()
+    q = request.args.get("q", "").strip().lower()
+    staff = get_staff_list()
+    photo_keys = set(blob_list("staff_photos/"))
+    out = []
+    for s in staff:
+        if dept and dept != "ALL" and s.get("department", "") != dept:
+            continue
+        if q:
+            hay = f"{s.get('staff_code','')} {s.get('name','')} {s.get('department','')} {s.get('designation','')} {' '.join(s.get('subjects',[]))}".lower()
+            if q not in hay:
+                continue
+        item = dict(s)
+        item["has_photo"] = _staff_photo_key(s["id"]) in photo_keys
+        out.append(item)
+    out.sort(key=lambda x: (x.get("department", ""), x.get("name", "")))
+    return jsonify(out)
+
+@app.route("/api/staff", methods=["POST"])
+@login_required
+def api_staff_save():
+    d = request.json or {}
+    name = (d.get("name") or "").strip()
+    staff_code = (d.get("staff_code") or "").strip().upper()
+    if not name or not staff_code:
+        return jsonify({"error": "Staff Code and Name are required"}), 400
+
+    staff = get_staff_list()
+    sid = (d.get("id") or "").strip()
+
+    # Check duplicate staff_code
+    for s in staff:
+        if s.get("staff_code", "").upper() == staff_code and s.get("id") != sid:
+            return jsonify({"error": f"Staff Code '{staff_code}' already exists"}), 400
+
+    subjects_raw = d.get("subjects", [])
+    if isinstance(subjects_raw, str):
+        subjects = [x.strip() for x in subjects_raw.split(",") if x.strip()]
+    elif isinstance(subjects_raw, list):
+        subjects = [str(x).strip() for x in subjects_raw if str(x).strip()]
+    else:
+        subjects = []
+
+    rec = {
+        "id": sid or f"stf_{uuid.uuid4().hex[:8]}",
+        "staff_code": staff_code,
+        "name": name,
+        "department": (d.get("department") or "").strip(),
+        "designation": (d.get("designation") or "Assistant Professor").strip(),
+        "qualification": (d.get("qualification") or "").strip(),
+        "email": (d.get("email") or "").strip(),
+        "phone": (d.get("phone") or "").strip(),
+        "joining_date": (d.get("joining_date") or "").strip(),
+        "advisor_section": (d.get("advisor_section") or "").strip(),
+        "subjects": subjects,
+        "status": (d.get("status") or "Active").strip(),
+    }
+
+    idx = next((i for i, s in enumerate(staff) if s.get("id") == rec["id"]), None)
+    if idx is not None:
+        staff[idx] = rec
+    else:
+        staff.append(rec)
+    save_staff_list(staff)
+    background_backup("staff_save")
+    return jsonify({"ok": True, "staff": rec})
+
+@app.route("/api/staff/<sid>", methods=["DELETE"])
+@login_required
+def api_staff_delete(sid):
+    cfg = get_config()
+    if cfg.get("remove_locked") and session.get("role") != "admin":
+        return jsonify({"error": "Delete is locked by Admin"}), 403
+    staff = get_staff_list()
+    new_staff = [s for s in staff if s.get("id") != sid]
+    if len(new_staff) == len(staff):
+        return jsonify({"error": "Staff not found"}), 404
+    save_staff_list(new_staff)
+    blob_delete_prefix(_staff_photo_key(sid))
+    background_backup("staff_delete")
+    return jsonify({"ok": True})
+
+@app.route("/api/staff/<sid>/photo", methods=["POST"])
+@login_required
+def api_staff_photo_upload(sid):
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "No file"}), 400
+    ext = Path(f.filename).suffix.lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+        return jsonify({"error": "Only JPG, PNG, WEBP allowed"}), 400
+    data = f.read()
+    if len(data) > 2 * 1024 * 1024:
+        return jsonify({"error": "Photo must be under 2 MB"}), 400
+    ctype = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}[ext]
+    blob_set(_staff_photo_key(sid), data, ctype)
+    return jsonify({"ok": True})
+
+@app.route("/api/staff/<sid>/photo")
+@login_required
+def api_staff_photo_serve(sid):
+    got = blob_get(_staff_photo_key(sid))
+    if not got:
+        return ("", 404)
+    return Response(got[0], mimetype=got[1], headers={"Cache-Control": "no-store"})
+
+@app.route("/api/staff/<sid>/photo", methods=["DELETE"])
+@login_required
+def api_staff_photo_delete(sid):
+    blob_delete_prefix(_staff_photo_key(sid))
+    return jsonify({"ok": True})
+
+@app.route("/api/staff/template")
+@login_required
+def api_staff_template():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Staff_Template"
+    headers = ["Staff Code", "Name", "Department", "Designation", "Qualification", "Email", "Phone", "Joining Date (YYYY-MM-DD)", "Advisor Section", "Handling Subjects (comma separated)", "Status"]
+    ws.append(headers)
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+    ws.append(["HIT-CSE-01", "Dr. A. Kumar", "CSE", "Professor", "M.E., Ph.D.", "kumar@hit.edu.in", "9876543210", "2020-06-15", "CSE-A", "CS3401, CS3452", "Active"])
+    for i, w in enumerate([16, 24, 14, 22, 18, 26, 15, 22, 16, 32, 12], 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="HIT_Staff_Template.xlsx")
+
+@app.route("/api/staff/import", methods=["POST"])
+@login_required
+def api_staff_import():
+    import openpyxl
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No file uploaded"}), 400
+    try:
+        wb = openpyxl.load_workbook(f, data_only=True)
+    except Exception as e:
+        return jsonify({"error": f"Invalid Excel file: {e}"}), 400
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    if len(rows) < 2:
+        return jsonify({"error": "Excel has no data rows"}), 400
+
+    staff = get_staff_list()
+    by_code = {s.get("staff_code", "").upper(): s for s in staff}
+    added, updated = 0, 0
+    for row in rows[1:]:
+        if not row or not row[0] or not row[1]:
+            continue
+        code = str(row[0]).strip().upper()
+        name = str(row[1]).strip()
+        if not code or not name:
+            continue
+        def _col(idx, default=""):
+            v = row[idx] if len(row) > idx and row[idx] is not None else default
+            if isinstance(v, (datetime.date, datetime.datetime)):
+                return v.strftime("%Y-%m-%d")
+            return str(v).strip()
+        subs_str = _col(9)
+        subs = [x.strip() for x in subs_str.split(",") if x.strip()] if subs_str else []
+        existing = by_code.get(code)
+        rec = {
+            "id": existing["id"] if existing else f"stf_{uuid.uuid4().hex[:8]}",
+            "staff_code": code,
+            "name": name,
+            "department": _col(2),
+            "designation": _col(3, "Assistant Professor") or "Assistant Professor",
+            "qualification": _col(4),
+            "email": _col(5),
+            "phone": _col(6),
+            "joining_date": _col(7),
+            "advisor_section": _col(8),
+            "subjects": subs,
+            "status": _col(10, "Active") or "Active",
+        }
+        if existing:
+            idx = staff.index(existing)
+            staff[idx] = rec
+            by_code[code] = rec
+            updated += 1
+        else:
+            staff.append(rec)
+            by_code[code] = rec
+            added += 1
+    save_staff_list(staff)
+    background_backup("staff_import")
+    return jsonify({"ok": True, "added": added, "updated": updated, "total": len(staff)})
+
+@app.route("/api/staff/export")
+@login_required
+def api_staff_export():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    dept = request.args.get("dept", "").strip()
+    staff = get_staff_list()
+    if dept and dept != "ALL":
+        staff = [s for s in staff if s.get("department") == dept]
+    staff.sort(key=lambda x: (x.get("department", ""), x.get("name", "")))
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Staff_Directory"
+    headers = ["Staff Code", "Name", "Department", "Designation", "Qualification", "Email", "Phone", "Joining Date", "Advisor Section", "Handling Subjects", "Status"]
+    ws.append(headers)
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+    for s in staff:
+        ws.append([
+            s.get("staff_code",""), s.get("name",""), s.get("department",""),
+            s.get("designation",""), s.get("qualification",""), s.get("email",""),
+            s.get("phone",""), s.get("joining_date",""), s.get("advisor_section",""),
+            ", ".join(s.get("subjects",[])), s.get("status","Active")
+        ])
+    for i, w in enumerate([16, 24, 14, 22, 18, 26, 15, 14, 16, 30, 12], 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="HIT_Staff_Directory.xlsx")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TIMETABLE MANAGEMENT
+# ══════════════════════════════════════════════════════════════════════════════
+TT_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+DEFAULT_TT_PERIODS = [
+    {"num": 1, "label": "P1", "time": "09:15am - 10:05am", "session": "FN"},
+    {"num": 2, "label": "P2", "time": "10:05am - 10:55am", "session": "FN"},
+    {"num": 3, "label": "P3", "time": "11:20am - 12:10pm", "session": "FN"},
+    {"num": 4, "label": "P4", "time": "12:10pm - 01:00pm", "session": "FN"},
+    {"num": 5, "label": "P5", "time": "02:15pm - 03:00pm", "session": "AN"},
+    {"num": 6, "label": "P6", "time": "03:00pm - 03:45pm", "session": "AN"},
+    {"num": 7, "label": "P7", "time": "03:45pm - 04:30pm", "session": "AN"},
+]
+
+def get_timetable():
+    tt = load_json(TIMETABLE_FILE, {})
+    if not isinstance(tt, dict):
+        tt = {}
+    if not tt.get("periods"):
+        tt["periods"] = DEFAULT_TT_PERIODS
+    if "schedules" not in tt or not isinstance(tt["schedules"], dict):
+        tt["schedules"] = {}
+    if "meta" not in tt or not isinstance(tt["meta"], dict):
+        tt["meta"] = {}
+    return tt
+
+def save_timetable(tt):
+    save_json(TIMETABLE_FILE, tt)
+
+@app.route("/api/timetable")
+@login_required
+def api_timetable_get():
+    tt = get_timetable()
+    section = request.args.get("section", "").strip()
+    schedules = tt["schedules"]
+    meta = tt.get("meta", {})
+    if section:
+        schedules = {section: schedules.get(section, {})}
+        meta = {section: meta.get(section, {})}
+    return jsonify({
+        "days": TT_DAYS,
+        "periods": tt["periods"],
+        "schedules": schedules,
+        "meta": meta,
+        "sections": get_sections(),
+    })
+
+@app.route("/api/timetable/meta", methods=["POST"])
+@login_required
+def api_timetable_meta():
+    d = request.json or {}
+    section = (d.get("section") or "").strip()
+    if not section:
+        return jsonify({"error": "Section is required"}), 400
+    tt = get_timetable()
+    m = tt["meta"].setdefault(section, {})
+    for k in ("room", "wef", "advisor1", "advisor2", "academic_year", "semester"):
+        if k in d:
+            m[k] = str(d[k] or "").strip()
+    if "subjects" in d and isinstance(d["subjects"], list):
+        m["subjects"] = d["subjects"]
+    save_timetable(tt)
+    return jsonify({"ok": True, "meta": m})
+
+@app.route("/api/timetable/periods", methods=["POST"])
+@login_required
+def api_timetable_periods():
+    d = request.json or {}
+    periods = d.get("periods")
+    if not isinstance(periods, list) or not periods:
+        return jsonify({"error": "Invalid periods list"}), 400
+    clean = []
+    for i, p in enumerate(periods, 1):
+        clean.append({
+            "num": int(p.get("num", i)),
+            "label": str(p.get("label") or f"P{i}").strip(),
+            "time": str(p.get("time") or "").strip(),
+            "session": "AN" if str(p.get("session", "FN")).upper() == "AN" else "FN",
+        })
+    tt = get_timetable()
+    tt["periods"] = clean
+    save_timetable(tt)
+    return jsonify({"ok": True, "periods": clean})
+
+@app.route("/api/timetable/slot", methods=["POST"])
+@login_required
+def api_timetable_slot():
+    d = request.json or {}
+    section = (d.get("section") or "").strip()
+    day = (d.get("day") or "").strip()
+    period = str(d.get("period") or "").strip()
+    if not section or day not in TT_DAYS or not period:
+        return jsonify({"error": "Section, valid day, and period are required"}), 400
+
+    tt = get_timetable()
+    schedules = tt["schedules"]
+    sec_sched = schedules.setdefault(section, {})
+    day_sched = sec_sched.setdefault(day, {})
+
+    if d.get("clear"):
+        day_sched.pop(period, None)
+        save_timetable(tt)
+        return jsonify({"ok": True, "slot": None})
+
+    subject_code = (d.get("subject_code") or "").strip()
+    subject_name = (d.get("subject_name") or "").strip()
+    staff_id = (d.get("staff_id") or "").strip()
+    staff_name = (d.get("staff_name") or "").strip()
+    staff2_id = (d.get("staff2_id") or "").strip()
+    staff2_name = (d.get("staff2_name") or "").strip()
+    slot_type = (d.get("slot_type") or "Theory").strip()
+    room = (d.get("room") or "").strip()
+    force = bool(d.get("force"))
+
+    if not subject_code and not subject_name:
+        return jsonify({"error": "Subject is required (or use Clear)"}), 400
+
+    # Resolve staff_name if staff_id given
+    staff_map = {st.get("id"): st.get("name", "") for st in get_staff_list()}
+    if staff_id and not staff_name:
+        staff_name = staff_map.get(staff_id, "")
+    if staff2_id and not staff2_name:
+        staff2_name = staff_map.get(staff2_id, "")
+
+    # Conflict check across all other sections on the same day + period
+    conflicts = []
+    for other_sec, other_days in schedules.items():
+        if other_sec == section:
+            continue
+        other_slot = (other_days.get(day) or {}).get(period)
+        if not other_slot:
+            continue
+        other_staff = {other_slot.get("staff_id"), other_slot.get("staff2_id")} - {"", None}
+        if staff_id and staff_id in other_staff:
+            conflicts.append(f"Staff '{staff_name or staff_id}' is already assigned to {other_sec} ({other_slot.get('subject_code') or other_slot.get('subject_name')})")
+        if staff2_id and staff2_id in other_staff:
+            conflicts.append(f"Staff '{staff2_name or staff2_id}' is already assigned to {other_sec} ({other_slot.get('subject_code') or other_slot.get('subject_name')})")
+        if room and other_slot.get("room") and other_slot.get("room").strip().lower() == room.lower():
+            conflicts.append(f"Room '{room}' is already booked by {other_sec}")
+
+    if conflicts and not force:
+        return jsonify({"error": "Schedule conflict detected", "conflicts": conflicts}), 409
+
+    slot = {
+        "subject_code": subject_code,
+        "subject_name": subject_name,
+        "staff_id": staff_id,
+        "staff_name": staff_name,
+        "staff2_id": staff2_id,
+        "staff2_name": staff2_name,
+        "slot_type": slot_type,
+        "room": room,
+    }
+    day_sched[period] = slot
+    save_timetable(tt)
+    background_backup("timetable_slot")
+    return jsonify({"ok": True, "slot": slot})
+
+@app.route("/api/timetable/copy", methods=["POST"])
+@login_required
+def api_timetable_copy():
+    d = request.json or {}
+    from_sec = (d.get("from_section") or "").strip()
+    to_sec = (d.get("to_section") or "").strip()
+    if not from_sec or not to_sec or from_sec == to_sec:
+        return jsonify({"error": "Choose two different sections"}), 400
+    tt = get_timetable()
+    src = tt["schedules"].get(from_sec)
+    if not src:
+        return jsonify({"error": f"No timetable found for {from_sec}"}), 404
+    tt["schedules"][to_sec] = json.loads(json.dumps(src))
+    save_timetable(tt)
+    return jsonify({"ok": True})
+
+@app.route("/api/timetable/staff/<staff_id>")
+@login_required
+def api_timetable_staff(staff_id):
+    tt = get_timetable()
+    grid = {day: {} for day in TT_DAYS}
+    total_hours = 0
+    for sec, days in tt["schedules"].items():
+        for day, periods in days.items():
+            if day not in grid:
+                continue
+            for pnum, slot in periods.items():
+                if slot.get("staff_id") == staff_id or slot.get("staff2_id") == staff_id:
+                    grid[day][pnum] = {
+                        "section": sec,
+                        "subject_code": slot.get("subject_code", ""),
+                        "subject_name": slot.get("subject_name", ""),
+                        "slot_type": slot.get("slot_type", "Theory"),
+                        "room": slot.get("room", ""),
+                    }
+                    total_hours += 1
+    return jsonify({
+        "days": TT_DAYS,
+        "periods": tt["periods"],
+        "schedule": grid,
+        "total_hours": total_hours,
+    })
+
+@app.route("/api/timetable/export")
+@login_required
+def api_timetable_export():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+    tt = get_timetable()
+    periods = tt["periods"]
+    section = request.args.get("section", "").strip()
+    staff_id = request.args.get("staff_id", "").strip()
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    fill_hdr = PatternFill("solid", fgColor="16213E")
+    font_hdr = Font(bold=True, color="FFFFFF")
+
+    if staff_id:
+        staff_name = staff_id
+        for st in get_staff_list():
+            if st.get("id") == staff_id:
+                staff_name = f"{st.get('name')} ({st.get('staff_code')})"
+                break
+        ws.title = "Staff_Timetable"
+        ws.append([f"Staff Timetable — {staff_name}"])
+        ws[1][0].font = Font(bold=True, size=13, color="16213E")
+        ws.append(["Day"] + [f"{p['label']} ({p['time']})" for p in periods])
+        for cell in ws[2]:
+            cell.font = font_hdr; cell.fill = fill_hdr; cell.alignment = Alignment(horizontal="center")
+        for day in TT_DAYS:
+            row = [day]
+            for p in periods:
+                pnum = str(p["num"])
+                found = ""
+                for sec, days in tt["schedules"].items():
+                    slot = (days.get(day) or {}).get(pnum)
+                    if slot and slot.get("staff_id") == staff_id:
+                        found = f"{sec}\n{slot.get('subject_code') or slot.get('subject_name')}" + (f"\n[{slot['room']}]" if slot.get("room") else "")
+                        break
+                row.append(found or "—")
+            ws.append(row)
+        fname = f"HIT_Staff_Timetable_{safe(staff_id)}.xlsx"
+    else:
+        secs = [section] if section else get_sections()
+        for idx, sec in enumerate(secs):
+            s_ws = ws if idx == 0 else wb.create_sheet()
+            s_ws.title = safe(sec)[:31] or f"Sec_{idx+1}"
+            s_ws.append([f"Timetable — {sec}"])
+            s_ws[1][0].font = Font(bold=True, size=13, color="16213E")
+            s_ws.append(["Day"] + [f"{p['label']} ({p['time']})" for p in periods])
+            for cell in s_ws[2]:
+                cell.font = font_hdr; cell.fill = fill_hdr; cell.alignment = Alignment(horizontal="center")
+            sec_sched = tt["schedules"].get(sec, {})
+            for day in TT_DAYS:
+                row = [day]
+                day_sched = sec_sched.get(day, {})
+                for p in periods:
+                    slot = day_sched.get(str(p["num"]))
+                    if slot:
+                        txt = f"{slot.get('subject_code') or slot.get('subject_name')}"
+                        if slot.get("staff_name"):
+                            txt += f"\n{slot['staff_name']}"
+                        if slot.get("room"):
+                            txt += f"\n[{slot['room']}]"
+                        row.append(txt)
+                    else:
+                        row.append("—")
+                s_ws.append(row)
+        fname = f"HIT_Timetable_{safe(section) if section else 'All'}.xlsx"
+
+    for sheet in wb.worksheets:
+        sheet.column_dimensions["A"].width = 14
+        for i in range(2, len(periods) + 2):
+            sheet.column_dimensions[openpyxl.utils.get_column_letter(i)].width = 22
+        for r in range(3, sheet.max_row + 1):
+            sheet.row_dimensions[r].height = 44
+            for c in range(2, len(periods) + 2):
+                sheet.cell(r, c).alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
+
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=fname)
+
+
+def _norm_staff_key(name):
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+def _parse_faculty_entry(raw):
+    """Split 'Dr. D. Pradeek / S & H' into ('Dr. D. Pradeek', 'S & H')."""
+    txt = re.sub(r"\s+", " ", (raw or "").strip())
+    if not txt:
+        return "", ""
+    parts = [p.strip() for p in re.split(r"/+", txt) if p.strip()]
+    name = parts[0] if parts else txt
+    dept = parts[1].replace(" ", "") if len(parts) > 1 else ""
+    if dept == "S&H":
+        dept = "S&H"
+    elif dept == "AI&DS":
+        dept = "AI&DS"
+    return name, dept
+
+def _ensure_staff(staff_list, by_norm, raw_faculty, advisor_sec="", subj_code=""):
+    name, dept = _parse_faculty_entry(raw_faculty)
+    if not name:
+        return None
+    nk = _norm_staff_key(name)
+    st = by_norm.get(nk)
+    if not st:
+        idx = len(staff_list) + 1
+        st = {
+            "id": f"stf_{uuid.uuid4().hex[:8]}",
+            "staff_code": f"HIT-{(dept or 'STF').upper()[:4]}-{idx:03d}",
+            "name": name,
+            "department": dept,
+            "designation": "Assistant Professor",
+            "qualification": "",
+            "email": "",
+            "phone": "",
+            "joining_date": "",
+            "advisor_section": advisor_sec,
+            "subjects": [subj_code] if subj_code else [],
+            "status": "Active",
+        }
+        staff_list.append(st)
+        by_norm[nk] = st
+    else:
+        if dept and not st.get("department"):
+            st["department"] = dept
+        if advisor_sec and not st.get("advisor_section"):
+            st["advisor_section"] = advisor_sec
+        if subj_code and subj_code not in st.get("subjects", []):
+            st.setdefault("subjects", []).append(subj_code)
+    return st
+
+def _map_hit_section(raw_class):
+    txt = re.sub(r"\s+", " ", (raw_class or "").strip())
+    txt = re.sub(r"^(I|II|III|IV)\s+Year\s+", "", txt, flags=re.I).strip()
+    m = re.match(r"^([A-Za-z&]+)\s+([A-Za-z])$", txt)
+    if m:
+        return f"{m.group(1).upper()}-{m.group(2).upper()}"
+    return txt.upper() if txt else ""
+
+def _clean_cell_code(txt):
+    t = re.sub(r"[\u2190-\u21ff\uf0df\uf0e0<>\-–—\s]+", " ", (txt or "")).strip()
+    # Keep slash for combined labs like 26PH101/26CY101
+    t = re.sub(r"\s*/\s*", "/", t)
+    return t
+
+@app.route("/api/timetable/import-pdf", methods=["POST"])
+@login_required
+def api_timetable_import_pdf():
+    import pdfplumber
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "No PDF file uploaded"}), 400
+    try:
+        pdf = pdfplumber.open(f.stream)
+    except Exception as e:
+        return jsonify({"error": f"Could not read PDF: {e}"}), 400
+
+    tt = get_timetable()
+    staff_list = get_staff_list()
+    by_norm = {_norm_staff_key(s.get("name", "")): s for s in staff_list}
+    sections_list = get_sections()
+    imported_sections = []
+
+    with pdf:
+        for page in pdf.pages:
+            text = page.extract_text() or ""
+            m_cls = re.search(r"Class\s*:\s*([^\n\r]+?)(?:\s+Room\s*No|\n|$)", text, re.I)
+            if not m_cls:
+                continue
+            sec = _map_hit_section(m_cls.group(1))
+            if not sec:
+                continue
+            if sec not in sections_list:
+                sections_list.append(sec)
+
+            m_room = re.search(r"Room\s*No\s*:\s*([A-Za-z0-9\-]+)", text, re.I)
+            m_wef = re.search(r"w\.e\.f\s*:\s*([0-9./\-]+)", text, re.I)
+            room = m_room.group(1).strip() if m_room else ""
+            wef = m_wef.group(1).strip() if m_wef else ""
+
+            tables = page.extract_tables() or []
+            grid_tbl, sub_tbl = None, None
+            for tbl in tables:
+                flat = " ".join(" ".join(str(c or "") for c in r) for r in tbl[:3]).lower()
+                if "monday" in flat or "hour" in flat:
+                    grid_tbl = tbl
+                elif "sub" in flat and ("faculty" in flat or "curriculam" in flat or "curriculum" in flat):
+                    sub_tbl = tbl
+
+            # 1. Parse Subject-Faculty table first so we can link staff to slots
+            sub_meta = []
+            faculty_lookup = {}  # (code_upper, division_group) -> [staff_objs]
+            advisor1, advisor2 = "", ""
+            cur_div = "THEORY"
+            if sub_tbl:
+                for row in sub_tbl:
+                    cells = [re.sub(r"\s+", " ", str(c or "")).strip() for c in row]
+                    joined = " ".join(cells).lower()
+                    if "class advisor 1" in joined:
+                        advisor1 = cells[-1]
+                        _ensure_staff(staff_list, by_norm, advisor1, advisor_sec=sec)
+                        continue
+                    if "advisor 2" in joined:
+                        advisor2 = cells[-1]
+                        _ensure_staff(staff_list, by_norm, advisor2)
+                        continue
+                    if not cells or "sub." in joined or "subject" in joined and "faculty" in joined:
+                        continue
+                    if cells[0]:
+                        div_u = cells[0].upper()
+                        if "THEORY" in div_u: cur_div = "THEORY"
+                        elif "PRACTICAL" in div_u: cur_div = "PRACTICAL"
+                        elif "TUTORIAL" in div_u: cur_div = "TUTORIAL"
+                        elif "GENERAL" in div_u: cur_div = "GENERAL"
+                    code = cells[1].replace(" ", "") if len(cells) > 1 else ""
+                    title = cells[2] if len(cells) > 2 else ""
+                    hrs = cells[3] if len(cells) > 3 else ""
+                    fac_raw = cells[4] if len(cells) > 4 else ""
+                    if not code and title.upper() == "SPORTS":
+                        code = "SPORTS"
+                    if not code:
+                        continue
+                    fac_lines = [ln.strip() for ln in str(row[4] if len(row) > 4 and row[4] else fac_raw).splitlines() if ln.strip()]
+                    st_objs = [_ensure_staff(staff_list, by_norm, fl, subj_code=code) for fl in fac_lines]
+                    st_objs = [s for s in st_objs if s]
+                    sub_meta.append({
+                        "division": cur_div.title(),
+                        "code": code,
+                        "name": title or code,
+                        "hours": hrs,
+                        "faculty": ", ".join(s["name"] for s in st_objs) or fac_raw,
+                    })
+                    is_prac = cur_div in ("PRACTICAL",)
+                    faculty_lookup[(code.upper(), "PRAC" if is_prac else "THEO")] = (title or code, st_objs, cur_div.title())
+                    if (code.upper(), "ANY") not in faculty_lookup:
+                        faculty_lookup[(code.upper(), "ANY")] = (title or code, st_objs, cur_div.title())
+
+            # 2. Parse Weekly Grid Table
+            sec_sched = {}
+            if grid_tbl:
+                # Identify period column indices from header row
+                hdr = grid_tbl[0]
+                period_cols = []
+                for ci, cell in enumerate(hdr):
+                    ct = str(cell or "").lower()
+                    if ci == 0 or "break" in ct or "lunch" in ct:
+                        continue
+                    m_p = re.search(r"\b([1-7])\b", ct)
+                    if m_p:
+                        period_cols.append((ci, m_p.group(1)))
+                if len(period_cols) < 7:
+                    # Fallback: exclude break columns by checking all rows for "break"/"lunch"
+                    period_cols = []
+                    p_num = 1
+                    for ci in range(1, len(hdr)):
+                        col_txt = " ".join(str(r[ci] or "") for r in grid_tbl if len(r) > ci).lower()
+                        if "break" in col_txt or "lunch" in col_txt:
+                            continue
+                        if p_num <= 7:
+                            period_cols.append((ci, str(p_num)))
+                            p_num += 1
+
+                for row in grid_tbl[1:]:
+                    if not row:
+                        continue
+                    day_raw = str(row[0] or "").strip().title()
+                    if day_raw not in TT_DAYS:
+                        continue
+                    day_sched = {}
+                    # Build raw tokens for the 7 periods, propagating merged (None) cells
+                    raw_vals = []
+                    for ci, pnum in period_cols:
+                        val = row[ci] if len(row) > ci else None
+                        raw_vals.append((pnum, val))
+
+                    # Count consecutive occurrences of codes to detect Practical (2-3 hr blocks)
+                    resolved = []
+                    last_code = ""
+                    for idx, (pnum, val) in enumerate(raw_vals):
+                        if val is None and last_code:
+                            code_clean = last_code
+                        else:
+                            code_clean = _clean_cell_code(val)
+                            last_code = code_clean
+                        resolved.append((pnum, code_clean))
+
+                    counts = {}
+                    for _, cc in resolved:
+                        if cc:
+                            counts[cc.upper()] = counts.get(cc.upper(), 0) + 1
+
+                    for pnum, cc in resolved:
+                        if not cc:
+                            continue
+                        cc_u = cc.upper()
+                        is_block = counts.get(cc_u, 1) >= 2 or "/" in cc_u
+                        info = (
+                            faculty_lookup.get((cc_u, "PRAC" if is_block else "THEO"))
+                            or faculty_lookup.get((cc_u, "ANY"))
+                        )
+                        sname, st_objs, stype = info if info else (cc, [], "Practical" if is_block else "Theory")
+                        st1 = st_objs[0] if len(st_objs) > 0 else None
+                        st2 = st_objs[1] if len(st_objs) > 1 else None
+                        day_sched[pnum] = {
+                            "subject_code": cc,
+                            "subject_name": sname,
+                            "staff_id": st1["id"] if st1 else "",
+                            "staff_name": st1["name"] if st1 else "",
+                            "staff2_id": st2["id"] if st2 else "",
+                            "staff2_name": st2["name"] if st2 else "",
+                            "slot_type": "Practical" if is_block else stype,
+                            "room": room,
+                        }
+                    sec_sched[day_raw] = day_sched
+
+            tt["schedules"][sec] = sec_sched
+            tt["meta"][sec] = {
+                "room": room,
+                "wef": wef,
+                "advisor1": advisor1,
+                "advisor2": advisor2,
+                "subjects": sub_meta,
+            }
+            imported_sections.append(sec)
+
+    save_sections(sections_list)
+    save_staff_list(staff_list)
+    save_timetable(tt)
+    background_backup("timetable_import_pdf")
+    return jsonify({
+        "ok": True,
+        "sections": imported_sections,
+        "count": len(imported_sections),
+        "staff_total": len(staff_list),
+    })
+
+@app.route("/api/timetable/template")
+@login_required
+def api_timetable_template():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Timetable_Bulk"
+    headers = ["Section", "Day", "Period (1-7)", "Subject Code", "Subject Name", "Staff Name or Code", "Room", "Slot Type (Theory/Practical/Tutorial/General)"]
+    ws.append(headers)
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+    ws.append(["AERO", "Monday", 1, "26MA103", "Applied Calculus and Matrix Theory", "Ms. M. Manimegalai", "G06", "Theory"])
+    ws.append(["AERO", "Monday", 2, "26CY101", "Applied Chemistry", "Ms. J. Shoba", "G06", "Theory"])
+    for i, w in enumerate([14, 14, 14, 16, 34, 26, 12, 24], 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="HIT_Timetable_Template.xlsx")
+
+@app.route("/api/timetable/import-excel", methods=["POST"])
+@login_required
+def api_timetable_import_excel():
+    import openpyxl
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No Excel file uploaded"}), 400
+    try:
+        wb = openpyxl.load_workbook(f, data_only=True)
+    except Exception as e:
+        return jsonify({"error": f"Invalid Excel file: {e}"}), 400
+
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    if len(rows) < 2:
+        return jsonify({"error": "Excel has no data rows"}), 400
+
+    tt = get_timetable()
+    staff_list = get_staff_list()
+    by_norm = {_norm_staff_key(s.get("name", "")): s for s in staff_list}
+    by_code = {s.get("staff_code", "").upper(): s for s in staff_list}
+    updated_secs = set()
+    slots_added = 0
+
+    for row in rows[1:]:
+        if not row or not row[0] or not row[1] or not row[2]:
+            continue
+        sec = str(row[0]).strip()
+        day = str(row[1]).strip().title()
+        pnum = str(row[2]).strip()
+        if day not in TT_DAYS or not pnum:
+            continue
+        code = str(row[3] or "").strip() if len(row) > 3 else ""
+        sname = str(row[4] or "").strip() if len(row) > 4 else ""
+        st_ref = str(row[5] or "").strip() if len(row) > 5 else ""
+        room = str(row[6] or "").strip() if len(row) > 6 else ""
+        stype = str(row[7] or "Theory").strip() if len(row) > 7 else "Theory"
+        if not code and not sname:
+            continue
+
+        st_obj = by_code.get(st_ref.upper()) or by_norm.get(_norm_staff_key(st_ref))
+        if not st_obj and st_ref:
+            st_obj = _ensure_staff(staff_list, by_norm, st_ref, subj_code=code)
+            if st_obj:
+                by_code[st_obj["staff_code"].upper()] = st_obj
+
+        tt["schedules"].setdefault(sec, {}).setdefault(day, {})[pnum] = {
+            "subject_code": code,
+            "subject_name": sname or code,
+            "staff_id": st_obj["id"] if st_obj else "",
+            "staff_name": st_obj["name"] if st_obj else st_ref,
+            "staff2_id": "",
+            "staff2_name": "",
+            "slot_type": stype or "Theory",
+            "room": room,
+        }
+        updated_secs.add(sec)
+        slots_added += 1
+
+    save_staff_list(staff_list)
+    save_timetable(tt)
+    background_backup("timetable_import_excel")
+    return jsonify({"ok": True, "slots": slots_added, "sections": sorted(updated_secs)})
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAFF LEAVE & SUBSTITUTION TRACKER
+# ══════════════════════════════════════════════════════════════════════════════
+def get_substitutions():
+    data = load_json(SUBS_FILE, [])
+    return data if isinstance(data, list) else []
+
+def save_substitutions(data):
+    save_json(SUBS_FILE, data)
+
+@app.route("/api/substitutions", methods=["GET"])
+@login_required
+def api_subs_list():
+    dt = request.args.get("date", "").strip()
+    recs = get_substitutions()
+    if dt:
+        recs = [r for r in recs if r.get("date") == dt]
+    recs.sort(key=lambda x: x.get("date", ""), reverse=True)
+    return jsonify(recs)
+
+@app.route("/api/substitutions/affected")
+@login_required
+def api_subs_affected():
+    staff_id = request.args.get("staff_id", "").strip()
+    dt = request.args.get("date", "").strip()
+    if not staff_id or not dt:
+        return jsonify({"error": "staff_id and date are required"}), 400
+    try:
+        day_name = datetime.date.fromisoformat(dt).strftime("%A")
+    except ValueError:
+        return jsonify({"error": "Invalid date format (YYYY-MM-DD)"}), 400
+
+    tt = get_timetable()
+    periods_meta = {str(p["num"]): p for p in tt["periods"]}
+    all_staff = [s for s in get_staff_list() if s.get("status", "Active") == "Active"]
+
+    # Staff already on leave on that date
+    on_leave_ids = {r.get("staff_id") for r in get_substitutions() if r.get("date") == dt}
+
+    affected = []
+    for sec, days in tt["schedules"].items():
+        day_sched = days.get(day_name, {})
+        for pnum, slot in day_sched.items():
+            if slot.get("staff_id") == staff_id:
+                # Find who is busy in this same day_name + pnum
+                busy_ids = set()
+                for o_sec, o_days in tt["schedules"].items():
+                    o_slot = (o_days.get(day_name) or {}).get(pnum)
+                    if o_slot and o_slot.get("staff_id"):
+                        busy_ids.add(o_slot["staff_id"])
+                free_staff = [
+                    {"id": st["id"], "name": st["name"], "staff_code": st.get("staff_code", ""), "department": st.get("department", "")}
+                    for st in all_staff
+                    if st["id"] != staff_id and st["id"] not in busy_ids and st["id"] not in on_leave_ids
+                ]
+                pinfo = periods_meta.get(str(pnum), {})
+                affected.append({
+                    "period": int(pnum) if str(pnum).isdigit() else pnum,
+                    "period_label": pinfo.get("label", f"P{pnum}"),
+                    "period_time": pinfo.get("time", ""),
+                    "section": sec,
+                    "subject_code": slot.get("subject_code", ""),
+                    "subject_name": slot.get("subject_name", ""),
+                    "room": slot.get("room", ""),
+                    "free_staff": free_staff,
+                })
+    affected.sort(key=lambda x: int(x["period"]) if str(x["period"]).isdigit() else 99)
+    return jsonify({"date": dt, "day": day_name, "affected": affected})
+
+@app.route("/api/substitutions", methods=["POST"])
+@login_required
+def api_subs_save():
+    d = request.json or {}
+    staff_id = (d.get("staff_id") or "").strip()
+    dt = (d.get("date") or "").strip()
+    if not staff_id or not dt:
+        return jsonify({"error": "Staff and Date are required"}), 400
+    staff_name = (d.get("staff_name") or "").strip()
+    if not staff_name:
+        for st in get_staff_list():
+            if st.get("id") == staff_id:
+                staff_name = st.get("name", "")
+                break
+
+    recs = get_substitutions()
+    rec_id = (d.get("id") or "").strip() or f"sub_{uuid.uuid4().hex[:8]}"
+    rec = {
+        "id": rec_id,
+        "date": dt,
+        "staff_id": staff_id,
+        "staff_name": staff_name,
+        "leave_type": (d.get("leave_type") or "CL").strip(),
+        "reason": (d.get("reason") or "").strip(),
+        "adjustments": d.get("adjustments") or [],
+        "created_by": session.get("user", ""),
+        "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    idx = next((i for i, r in enumerate(recs) if r.get("id") == rec_id), None)
+    if idx is not None:
+        recs[idx] = rec
+    else:
+        recs.append(rec)
+    save_substitutions(recs)
+    background_backup("subs_save")
+    return jsonify({"ok": True, "record": rec})
+
+@app.route("/api/substitutions/<rec_id>", methods=["DELETE"])
+@login_required
+def api_subs_delete(rec_id):
+    recs = get_substitutions()
+    new_recs = [r for r in recs if r.get("id") != rec_id]
+    if len(new_recs) == len(recs):
+        return jsonify({"error": "Record not found"}), 404
+    save_substitutions(new_recs)
+    return jsonify({"ok": True})
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# LOW-ATTENDANCE & ACADEMIC ALERTS
+# ══════════════════════════════════════════════════════════════════════════════
+def _compute_alerts(section_filter, from_dt, to_dt, att_threshold=75.0, exam="ALL", pass_mark=None):
+    cfg = get_config()
+    if pass_mark is None:
+        pass_mark = int(cfg.get("pass_mark", 50))
+    secs = get_sections() if (not section_filter or section_filter == "ALL") else [section_filter]
+    exams_to_check = cfg.get("exams", ["CA1","CA2","CA3","Model"]) if exam == "ALL" else ([exam] if exam else [])
+
+    alerts = []
+    for sec in secs:
+        rng = compute_range_data(sec, from_dt, to_dt)
+        subs = get_subjects_for_section(sec)
+        sub_list = subs if subs else [{"code": "", "name": "General"}]
+
+        # Gather marks failures per student
+        stud_fails = {}
+        for ex in exams_to_check:
+            for sub in sub_list:
+                code = sub.get("code", "")
+                sname = sub.get("name", "") or code
+                md = _normalize_marks_data(load_json(marks_file(sec, ex, code), {}))
+                tmax = md.get("max", 50)
+                marks_map = md.get("marks", {})
+                for sid, mrec in marks_map.items():
+                    if not isinstance(mrec, dict):
+                        continue
+                    res = compute_mark_result(mrec, pass_mark, tmax)
+                    if res.get("status") == "Fail":
+                        stud_fails.setdefault(sid, []).append({
+                            "exam": ex,
+                            "code": code,
+                            "name": sname,
+                            "total": res.get("total"),
+                            "max": 100,
+                        })
+
+        for row in rng.get("students", []):
+            sid = row["id"]
+            att_pct = row.get("comb_pct")
+            fails = stud_fails.get(sid, [])
+            reasons = []
+            low_att = att_pct is not None and att_pct < att_threshold
+            if low_att:
+                reasons.append(f"Low Attendance ({att_pct}% < {att_threshold}%)")
+            if fails:
+                reasons.append(f"CA Arrear ({len(fails)} subject{'s' if len(fails)>1 else ''})")
+            if not reasons:
+                continue
+            risk = "High" if (low_att and fails) or (att_pct is not None and att_pct < 60) or len(fails) >= 2 else "Medium"
+            alerts.append({
+                "id": sid,
+                "name": row.get("name", ""),
+                "section": sec,
+                "att_pct": att_pct,
+                "fn_pct": row.get("fn_pct"),
+                "an_pct": row.get("an_pct"),
+                "total_days": row.get("total_days", 0),
+                "failed_subjects": fails,
+                "reasons": reasons,
+                "risk": risk,
+            })
+    alerts.sort(key=lambda x: (0 if x["risk"] == "High" else 1, x.get("att_pct") if x.get("att_pct") is not None else 999, x["section"], x["id"]))
+    return alerts
+
+@app.route("/api/alerts/summary")
+@login_required
+def api_alerts_summary():
+    sec = request.args.get("section", "ALL").strip()
+    from_dt = request.args.get("from", today()).strip()
+    to_dt = request.args.get("to", today()).strip()
+    try:
+        att_thr = float(request.args.get("att_threshold", 75))
+    except ValueError:
+        att_thr = 75.0
+    exam = request.args.get("exam", "ALL").strip()
+    alerts = _compute_alerts(sec, from_dt, to_dt, att_thr, exam)
+    return jsonify({
+        "section": sec,
+        "from": from_dt,
+        "to": to_dt,
+        "att_threshold": att_thr,
+        "exam": exam,
+        "total_flagged": len(alerts),
+        "high_risk": sum(1 for a in alerts if a["risk"] == "High"),
+        "alerts": alerts,
+    })
+
+@app.route("/api/alerts/export")
+@login_required
+def api_alerts_export():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    sec = request.args.get("section", "ALL").strip()
+    from_dt = request.args.get("from", today()).strip()
+    to_dt = request.args.get("to", today()).strip()
+    try:
+        att_thr = float(request.args.get("att_threshold", 75))
+    except ValueError:
+        att_thr = 75.0
+    exam = request.args.get("exam", "ALL").strip()
+    alerts = _compute_alerts(sec, from_dt, to_dt, att_thr, exam)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Academic_Alerts"
+    ws.append([f"Low-Attendance & Academic Alerts ({from_dt} to {to_dt})"])
+    ws[1][0].font = Font(bold=True, size=13, color="16213E")
+    headers = ["Register No", "Name", "Section", "Combined %", "FN %", "AN %", "Risk", "Alert Reasons", "Failed Subjects"]
+    ws.append(headers)
+    for cell in ws[2]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+    for a in alerts:
+        fails_txt = ", ".join(f"{f['exam']}:{f['code'] or f['name']}({f['total']})" for f in a["failed_subjects"]) or "—"
+        ws.append([
+            a["id"], a["name"], a["section"],
+            f"{a['att_pct']}%" if a["att_pct"] is not None else "—",
+            f"{a['fn_pct']}%" if a["fn_pct"] is not None else "—",
+            f"{a['an_pct']}%" if a["an_pct"] is not None else "—",
+            a["risk"], "; ".join(a["reasons"]), fails_txt
+        ])
+    for i, w in enumerate([16, 24, 12, 12, 10, 10, 10, 34, 34], 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=f"HIT_Alerts_{safe(sec)}.xlsx")
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  IQAC (Internal Quality Assurance Cell) — File Allocation & Tracking
+# ══════════════════════════════════════════════════════════════════════════════
+IQAC_CATEGORIES = [
+    "IQAC & Audits",
+    "Timetable & Workload",
+    "Faculty & HR",
+    "Student Support & Mentoring",
+    "Exams & Results",
+    "Research & Publications",
+    "Feedback & Governance",
+    "Labs & Infrastructure",
+    "Events & Clubs",
+    "General / Academic",
+]
+
+IQAC_STATUSES = ["Pending", "In Progress", "Submitted", "Needs Revision", "Verified"]
+
+# Pre-seeded from Department of Science and Humanities — List of File Incharges (2026-2027)
+_IQAC_2026_2027_SEED = [
+    (1, ["Dr.P.Jayachitra"], "IQAC FILE", "IQAC & Audits"),
+    (1, ["Dr.P.Jayachitra"], "Course Committee meeting file", "Feedback & Governance"),
+
+    (2, ["Mr.C.K.Manikandan"], "Student feedback file with action taken report analysis", "Feedback & Governance"),
+    (2, ["Mr.C.K.Manikandan"], "Department Library", "Labs & Infrastructure"),
+    (2, ["Mr.C.K.Manikandan"], "Academic Calendar", "General / Academic"),
+    (2, ["Mr.C.K.Manikandan"], "Master attendance", "General / Academic"),
+
+    (3, ["Mr.B.Anand", "Dr.V.Anbumannan"], "Time table file (Original and modified)", "Timetable & Workload"),
+    (3, ["Mr.B.Anand", "Dr.V.Anbumannan"], "Fractional workload", "Timetable & Workload"),
+    (3, ["Mr.B.Anand", "Dr.V.Anbumannan"], "Master time table", "Timetable & Workload"),
+    (3, ["Mr.B.Anand", "Dr.V.Anbumannan"], "Subject allocation file", "Timetable & Workload"),
+    (3, ["Mr.B.Anand", "Dr.V.Anbumannan"], "Individual time table", "Timetable & Workload"),
+    (3, ["Mr.B.Anand", "Dr.V.Anbumannan"], "Interdisciplinary file", "Timetable & Workload"),
+
+    (4, ["Dr.S.Arivumani"], "Bridge course file", "Student Support & Mentoring"),
+    (4, ["Dr.S.Arivumani"], "Slow learners file for higher classes", "Student Support & Mentoring"),
+    (4, ["Dr.S.Arivumani"], "Website updation for first year", "General / Academic"),
+
+    (5, ["Dr.M.Jagannathan"], "Students warning and counseling file", "Student Support & Mentoring"),
+    (5, ["Dr.M.Jagannathan"], "NCC, NSS, YRC file", "Events & Clubs"),
+    (5, ["Dr.M.Jagannathan"], "Class Committee meeting file", "Feedback & Governance"),
+
+    (6, ["Dr.S.Muthamizh Selvi"], "Students leave letters file", "Student Support & Mentoring"),
+    (6, ["Dr.S.Muthamizh Selvi"], "Seminar attended and organized file", "Events & Clubs"),
+    (6, ["Dr.S.Muthamizh Selvi"], "MOU file", "Feedback & Governance"),
+    (6, ["Dr.S.Muthamizh Selvi"], "Industry Institute relationship", "Feedback & Governance"),
+    (6, ["Dr.S.Muthamizh Selvi"], "Industry visit / Implant training & Internship", "Student Support & Mentoring"),
+    (6, ["Dr.S.Muthamizh Selvi"], "Innovative teaching learning method", "General / Academic"),
+    (6, ["Dr.S.Muthamizh Selvi"], "Master attendance", "General / Academic"),
+
+    (7, ["Dr.V.Vijayalakshmi"], "Event organized file", "Events & Clubs"),
+    (7, ["Dr.V.Vijayalakshmi"], "Content beyond Syllabus – Mapping with PEO, PO and PSO, CIS file", "General / Academic"),
+    (7, ["Dr.V.Vijayalakshmi"], "NPTEL, MOOC, COURSERA Others", "General / Academic"),
+    (7, ["Dr.V.Vijayalakshmi"], "Value added course", "General / Academic"),
+
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Student faculty ratio", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Faculty retention and Faculty cadre", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Faculty Qualification", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Faculty pursuing and completed", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "PhD Guidance details", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Faculty performance appraisal", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Faculty profile", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Service registers", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Faculty and Non-teaching faculty profile", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "List of faculty along with qualification teaching first year courses", "Faculty & HR"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "Anna university affiliation file in charge", "IQAC & Audits"),
+    (8, ["Dr.P.Jayachitra", "Dr.K.Anupama", "Ms.M.Manimegalai"], "UHV file", "General / Academic"),
+
+    (9, ["Dr.A.Nafila"], "Content beyond Syllabus – Mapping with PEO, PO and PSO, CIS file", "General / Academic"),
+    (9, ["Dr.A.Nafila"], "Master attendance", "General / Academic"),
+    (9, ["Dr.A.Nafila"], "Co-curricular and extracurricular activities", "Events & Clubs"),
+    (9, ["Dr.A.Nafila"], "Student enrichment program file (Special lectures/workshop/seminar) with external experts", "Events & Clubs"),
+    (9, ["Dr.A.Nafila"], "Tutor ward meeting file", "Student Support & Mentoring"),
+
+    (10, ["Dr.D.Pradeek"], "Department Minutes of meeting file", "Feedback & Governance"),
+    (10, ["Dr.D.Pradeek"], "Departmental clubs", "Events & Clubs"),
+    (10, ["Dr.D.Pradeek"], "Conference attended file", "Research & Publications"),
+    (10, ["Dr.D.Pradeek"], "Seminar attended and organized file", "Events & Clubs"),
+    (10, ["Dr.D.Pradeek"], "Department Association file", "Events & Clubs"),
+    (10, ["Dr.D.Pradeek"], "Semester wise Nominal Roll of Students", "General / Academic"),
+
+    (11, ["Dr.J.Das"], "Department News letter", "Events & Clubs"),
+    (11, ["Dr.J.Das"], "Tutor ward meeting file", "Student Support & Mentoring"),
+    (11, ["Dr.J.Das"], "Anti-Ragging file", "Student Support & Mentoring"),
+    (11, ["Dr.J.Das"], "Faculty interaction with outside world file", "Research & Publications"),
+
+    (12, ["Dr.K.Sakthivel", "Dr.R.Sivakumar"], "Result analysis file (original and modified)", "Exams & Results"),
+    (12, ["Dr.K.Sakthivel", "Dr.R.Sivakumar"], "Internal Exam and End semester Exam result copy", "Exams & Results"),
+    (12, ["Dr.K.Sakthivel", "Dr.R.Sivakumar"], "Department Exam Cell Files", "Exams & Results"),
+    (12, ["Dr.K.Sakthivel", "Dr.R.Sivakumar"], "Average Grade point (CGPA) (last 3 years data of students CGPA/percentage)", "Exams & Results"),
+    (12, ["Dr.K.Sakthivel", "Dr.R.Sivakumar"], "Internal exam file (with uploaded marks)", "Exams & Results"),
+    (12, ["Dr.K.Sakthivel", "Dr.R.Sivakumar"], "University Rank Holders", "Exams & Results"),
+    (12, ["Dr.K.Sakthivel", "Dr.R.Sivakumar"], "Science club file", "Events & Clubs"),
+
+    (13, ["Dr.V.Anbumannan"], "Course exit feed back", "Feedback & Governance"),
+    (13, ["Dr.V.Anbumannan"], "Laboratory details - Layouts, software and hardware details, invoices, utilization register", "Labs & Infrastructure"),
+    (13, ["Dr.V.Anbumannan"], "Students/Parents Affidative File", "Student Support & Mentoring"),
+    (13, ["Dr.V.Anbumannan"], "Parents feedback file", "Feedback & Governance"),
+
+    (14, ["Dr.P.Lalitha"], "Awards / Recognitions received by faculty and students", "Events & Clubs"),
+    (14, ["Dr.P.Lalitha"], "Extracurricular activities of students (Paper presented, Workshop, Symposium, Events Participation)", "Events & Clubs"),
+    (14, ["Dr.P.Lalitha"], "List of class rooms, faculty rooms and infrastructure file", "Labs & Infrastructure"),
+    (14, ["Dr.P.Lalitha"], "Additional facilities created", "Labs & Infrastructure"),
+    (14, ["Dr.P.Lalitha"], "Master attendance", "General / Academic"),
+
+    (15, ["Dr.T.Anupriyanka"], "Faculty as members in a) National committees b) International Committees c) Editorial Boards, etc.", "Faculty & HR"),
+    (15, ["Dr.T.Anupriyanka"], "Lab details", "Labs & Infrastructure"),
+    (15, ["Dr.T.Anupriyanka"], "Master attendance", "General / Academic"),
+    (15, ["Dr.T.Anupriyanka"], "Faculty FDP and Workshop attended file", "Faculty & HR"),
+
+    (16, ["Mrs.J.Shoba"], "Audit files - Internal audit, ISO audit files", "IQAC & Audits"),
+    (16, ["Mrs.J.Shoba"], "Quality of students admitted - Dote order", "IQAC & Audits"),
+    (16, ["Mrs.J.Shoba"], "Department budget", "Feedback & Governance"),
+    (16, ["Mrs.J.Shoba"], "Rubrics developed to validate the POs and PSOs", "IQAC & Audits"),
+    (16, ["Mrs.J.Shoba"], "Vision and mission of the Department and Institute - Formulation", "IQAC & Audits"),
+    (16, ["Mrs.J.Shoba"], "Diversity of Students", "IQAC & Audits"),
+
+    (17, ["Mrs.S.Umarani"], "Slow learner file", "Student Support & Mentoring"),
+    (17, ["Mrs.S.Umarani"], "Parents meeting file", "Feedback & Governance"),
+    (17, ["Mrs.S.Umarani"], "Master attendance", "General / Academic"),
+    (17, ["Mrs.S.Umarani"], "File of letters to parents", "Student Support & Mentoring"),
+
+    (18, ["Mrs.S.Senthilnayaki"], "Tamil club file", "Events & Clubs"),
+    (18, ["Mrs.S.Senthilnayaki"], "Master attendance", "General / Academic"),
+    (18, ["Mrs.S.Senthilnayaki"], "Students/Parents Affidative File", "Student Support & Mentoring"),
+    (18, ["Mrs.S.Senthilnayaki"], "Parents feedback file", "Feedback & Governance"),
+
+    (19, ["Dr.V.Prabhu"], "Faculty Publications (Books, Patents, Research)", "Research & Publications"),
+    (19, ["Dr.V.Prabhu"], "Research Lab", "Research & Publications"),
+    (19, ["Dr.V.Prabhu"], "Research & Development", "Research & Publications"),
+    (19, ["Dr.V.Prabhu"], "Publication of the Faculty with Details of SNIP, SJR, Impact Factor, H Index", "Research & Publications"),
+    (19, ["Dr.V.Prabhu"], "Online course file in charge (Course completion certificates to be collected from faculties)", "General / Academic"),
+    (19, ["Dr.V.Prabhu"], "Students receiving financial assistance from college, university, government or other agencies", "Student Support & Mentoring"),
+]
+
+
+def _iqac_now():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _load_iqac():
+    data = load_json(IQAC_FILE, None)
+    if data is None or not isinstance(data, dict) or "items" not in data:
+        now = _iqac_now()
+        items = []
+        for idx, (s_no, incharges, file_name, category) in enumerate(_IQAC_2026_2027_SEED, 1):
+            items.append({
+                "id": f"IQAC-{idx:03d}",
+                "academic_year": "2026-2027",
+                "s_no": s_no,
+                "file_name": file_name,
+                "category": category,
+                "incharges": list(incharges),
+                "status": "Pending",
+                "due_date": "",
+                "remarks": "",
+                "links": [],
+                "files": [],
+                "updated_at": now,
+                "updated_by": "System Seed",
+                "history": [
+                    {
+                        "at": now,
+                        "by": "System Seed",
+                        "action": "Allocated",
+                        "from_status": "",
+                        "to_status": "Pending",
+                        "note": "Initial allocation from Department of S&H 2026-2027 File Incharges list",
+                    }
+                ],
+            })
+        data = {
+            "department": "DEPARTMENT OF SCIENCE AND HUMANITIES",
+            "academic_years": ["2026-2027"],
+            "items": items,
+        }
+        save_json(IQAC_FILE, data)
+    return data
+
+
+def _save_iqac(data):
+    save_json(IQAC_FILE, data)
+
+
+def _iqac_find(data, fid):
+    for it in data.get("items", []):
+        if it.get("id") == fid:
+            return it
+    return None
+
+
+def _iqac_actor(req_data=None):
+    base = session.get("name") or session.get("user") or "User"
+    if req_data and isinstance(req_data, dict):
+        actor = str(req_data.get("actor_name") or "").strip()
+        if actor:
+            return f"{actor} ({base})" if actor.lower() != base.lower() else actor
+    return base
+
+
+@app.route("/api/iqac/files", methods=["GET"])
+@login_required
+def api_iqac_list():
+    data = _load_iqac()
+    year = request.args.get("year", "").strip()
+    items = data.get("items", [])
+    if year and year != "ALL":
+        items = [i for i in items if i.get("academic_year") == year]
+
+    # Collect faculty names from staff.json + IQAC incharges
+    staff_list = load_json(STAFF_FILE, [])
+    staff_names = set()
+    for s in staff_list:
+        n = (s.get("name") or "").strip()
+        if n:
+            staff_names.add(n)
+    for it in data.get("items", []):
+        for inc in it.get("incharges", []):
+            if inc.strip():
+                staff_names.add(inc.strip())
+
+    return jsonify({
+        "department": data.get("department", "DEPARTMENT OF SCIENCE AND HUMANITIES"),
+        "academic_years": data.get("academic_years", ["2026-2027"]),
+        "categories": IQAC_CATEGORIES,
+        "statuses": IQAC_STATUSES,
+        "staff_names": sorted(staff_names, key=lambda x: x.lower()),
+        "items": items,
+    })
+
+
+@app.route("/api/iqac/files", methods=["POST"])
+@admin_required
+def api_iqac_create():
+    body = request.get_json(force=True) or {}
+    file_name = (body.get("file_name") or "").strip()
+    if not file_name:
+        return jsonify({"error": "File name is required"}), 400
+    incharges = [str(x).strip() for x in (body.get("incharges") or []) if str(x).strip()]
+    if not incharges:
+        return jsonify({"error": "At least one faculty incharge is required"}), 400
+    year = (body.get("academic_year") or "2026-2027").strip()
+    try:
+        s_no = int(body.get("s_no") or 0)
+    except (TypeError, ValueError):
+        s_no = 0
+
+    data = _load_iqac()
+    if year not in data["academic_years"]:
+        data["academic_years"].append(year)
+    if s_no <= 0:
+        existing_snos = [int(i.get("s_no") or 0) for i in data["items"] if i.get("academic_year") == year]
+        s_no = (max(existing_snos) + 1) if existing_snos else 1
+
+    fid = f"IQAC-{uuid.uuid4().hex[:8].upper()}"
+    now = _iqac_now()
+    actor = _iqac_actor(body)
+    new_item = {
+        "id": fid,
+        "academic_year": year,
+        "s_no": s_no,
+        "file_name": file_name,
+        "category": (body.get("category") or "General / Academic").strip(),
+        "incharges": incharges,
+        "status": "Pending",
+        "due_date": (body.get("due_date") or "").strip(),
+        "remarks": (body.get("remarks") or "").strip(),
+        "links": [],
+        "files": [],
+        "updated_at": now,
+        "updated_by": actor,
+        "history": [
+            {
+                "at": now,
+                "by": actor,
+                "action": "Allocated",
+                "from_status": "",
+                "to_status": "Pending",
+                "note": f"Assigned to {', '.join(incharges)}",
+            }
+        ],
+    }
+    data["items"].append(new_item)
+    _save_iqac(data)
+    return jsonify({"ok": True, "item": new_item})
+
+
+@app.route("/api/iqac/files/<fid>", methods=["PUT"])
+@admin_required
+def api_iqac_edit(fid):
+    body = request.get_json(force=True) or {}
+    data = _load_iqac()
+    it = _iqac_find(data, fid)
+    if not it:
+        return jsonify({"error": "Allocation not found"}), 404
+
+    file_name = (body.get("file_name") or it["file_name"]).strip()
+    incharges = [str(x).strip() for x in (body.get("incharges") if "incharges" in body else it["incharges"]) if str(x).strip()]
+    if not file_name or not incharges:
+        return jsonify({"error": "File name and at least one incharge are required"}), 400
+
+    try:
+        s_no = int(body.get("s_no", it["s_no"]))
+    except (TypeError, ValueError):
+        s_no = it["s_no"]
+
+    year = (body.get("academic_year") or it["academic_year"]).strip()
+    if year not in data["academic_years"]:
+        data["academic_years"].append(year)
+
+    now = _iqac_now()
+    actor = _iqac_actor(body)
+    it["s_no"] = s_no
+    it["academic_year"] = year
+    it["file_name"] = file_name
+    it["category"] = (body.get("category") or it["category"]).strip()
+    it["incharges"] = incharges
+    if "due_date" in body:
+        it["due_date"] = (body.get("due_date") or "").strip()
+    it["updated_at"] = now
+    it["updated_by"] = actor
+    it.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": "Edited Allocation",
+        "from_status": it["status"],
+        "to_status": it["status"],
+        "note": f"S.No {s_no} | Incharges: {', '.join(incharges)}",
+    })
+    _save_iqac(data)
+    return jsonify({"ok": True, "item": it})
+
+
+@app.route("/api/iqac/files/<fid>", methods=["DELETE"])
+@admin_required
+def api_iqac_delete(fid):
+    data = _load_iqac()
+    before = len(data["items"])
+    data["items"] = [i for i in data["items"] if i.get("id") != fid]
+    if len(data["items"]) == before:
+        return jsonify({"error": "Allocation not found"}), 404
+    blob_delete_prefix(f"iqac/{fid}/")
+    _save_iqac(data)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/iqac/files/<fid>/update", methods=["POST"])
+@login_required
+def api_iqac_update_status(fid):
+    body = request.get_json(force=True) or {}
+    data = _load_iqac()
+    it = _iqac_find(data, fid)
+    if not it:
+        return jsonify({"error": "Allocation not found"}), 404
+
+    new_status = (body.get("status") or it["status"]).strip()
+    if new_status not in IQAC_STATUSES:
+        return jsonify({"error": "Invalid status"}), 400
+    if session.get("role") != "admin" and new_status in ("Verified", "Needs Revision"):
+        return jsonify({"error": "Only IQAC Coordinator / Admin can Verify or Request Revision"}), 403
+
+    remarks = (body.get("remarks") if "remarks" in body else it.get("remarks", "")).strip()
+    old_status = it.get("status", "Pending")
+    now = _iqac_now()
+    actor = _iqac_actor(body)
+
+    it["status"] = new_status
+    it["remarks"] = remarks
+    it["updated_at"] = now
+    it["updated_by"] = actor
+    action = "Status Updated" if new_status != old_status else "Remarks Updated"
+    if new_status == "Verified" and old_status != "Verified":
+        action = "Verified by IQAC"
+    elif new_status == "Needs Revision" and old_status != "Needs Revision":
+        action = "Revision Requested"
+
+    it.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": action,
+        "from_status": old_status,
+        "to_status": new_status,
+        "note": remarks or "—",
+    })
+    _save_iqac(data)
+    return jsonify({"ok": True, "item": it})
+
+
+@app.route("/api/iqac/files/<fid>/upload", methods=["POST"])
+@login_required
+def api_iqac_upload(fid):
+    data = _load_iqac()
+    it = _iqac_find(data, fid)
+    if not it:
+        return jsonify({"error": "Allocation not found"}), 404
+    if "file" not in request.files:
+        return jsonify({"error": "No file selected"}), 400
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"error": "Empty filename"}), 400
+    raw = f.read()
+    if len(raw) > 15 * 1024 * 1024:
+        return jsonify({"error": "File exceeds 15 MB limit"}), 400
+
+    blob_id = uuid.uuid4().hex[:10]
+    blob_key = f"iqac/{fid}/{blob_id}"
+    ctype = f.mimetype or "application/octet-stream"
+    blob_set(blob_key, raw, ctype)
+
+    actor_name = (request.form.get("actor_name") or "").strip()
+    actor = _iqac_actor({"actor_name": actor_name})
+    now = _iqac_now()
+    meta = {
+        "id": blob_id,
+        "name": f.filename,
+        "size": len(raw),
+        "content_type": ctype,
+        "uploaded_by": actor,
+        "uploaded_at": now,
+    }
+    it.setdefault("files", []).append(meta)
+    it["updated_at"] = now
+    it["updated_by"] = actor
+    it.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": "File Uploaded",
+        "from_status": it["status"],
+        "to_status": it["status"],
+        "note": f"Uploaded {f.filename} ({round(len(raw)/1024, 1)} KB)",
+    })
+    _save_iqac(data)
+    return jsonify({"ok": True, "file": meta, "item": it})
+
+
+@app.route("/api/iqac/files/<fid>/download/<blob_id>", methods=["GET"])
+@login_required
+def api_iqac_download(fid, blob_id):
+    data = _load_iqac()
+    it = _iqac_find(data, fid)
+    if not it:
+        return jsonify({"error": "Allocation not found"}), 404
+    meta = next((m for m in it.get("files", []) if m.get("id") == blob_id), None)
+    res = blob_get(f"iqac/{fid}/{blob_id}")
+    if not res:
+        return jsonify({"error": "File not found"}), 404
+    raw, ctype = res
+    fname = meta.get("name", f"iqac_{blob_id}") if meta else f"iqac_{blob_id}"
+    return send_file(
+        io.BytesIO(raw),
+        mimetype=ctype or "application/octet-stream",
+        as_attachment=True,
+        download_name=fname,
+    )
+
+
+@app.route("/api/iqac/files/<fid>/attachment/<blob_id>", methods=["DELETE"])
+@login_required
+def api_iqac_delete_attachment(fid, blob_id):
+    data = _load_iqac()
+    it = _iqac_find(data, fid)
+    if not it:
+        return jsonify({"error": "Allocation not found"}), 404
+    before = len(it.get("files", []))
+    removed = next((m for m in it.get("files", []) if m.get("id") == blob_id), None)
+    it["files"] = [m for m in it.get("files", []) if m.get("id") != blob_id]
+    if len(it["files"]) == before:
+        return jsonify({"error": "Attachment not found"}), 404
+    blob_delete(f"iqac/{fid}/{blob_id}")
+    now = _iqac_now()
+    actor = _iqac_actor()
+    it["updated_at"] = now
+    it["updated_by"] = actor
+    it.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": "Attachment Removed",
+        "from_status": it["status"],
+        "to_status": it["status"],
+        "note": f"Removed {removed.get('name', blob_id) if removed else blob_id}",
+    })
+    _save_iqac(data)
+    return jsonify({"ok": True, "item": it})
+
+
+@app.route("/api/iqac/files/<fid>/link", methods=["POST"])
+@login_required
+def api_iqac_add_link(fid):
+    body = request.get_json(force=True) or {}
+    url = (body.get("url") or "").strip()
+    title = (body.get("title") or "").strip() or "Document Link"
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        return jsonify({"error": "Valid http:// or https:// URL is required"}), 400
+    data = _load_iqac()
+    it = _iqac_find(data, fid)
+    if not it:
+        return jsonify({"error": "Allocation not found"}), 404
+    now = _iqac_now()
+    actor = _iqac_actor(body)
+    it.setdefault("links", []).append({
+        "title": title,
+        "url": url,
+        "added_by": actor,
+        "added_at": now,
+    })
+    it["updated_at"] = now
+    it["updated_by"] = actor
+    it.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": "Link Added",
+        "from_status": it["status"],
+        "to_status": it["status"],
+        "note": f"{title}: {url}",
+    })
+    _save_iqac(data)
+    return jsonify({"ok": True, "item": it})
+
+
+@app.route("/api/iqac/files/<fid>/link/<int:idx>", methods=["DELETE"])
+@login_required
+def api_iqac_delete_link(fid, idx):
+    data = _load_iqac()
+    it = _iqac_find(data, fid)
+    if not it:
+        return jsonify({"error": "Allocation not found"}), 404
+    links = it.get("links", [])
+    if idx < 0 or idx >= len(links):
+        return jsonify({"error": "Link not found"}), 404
+    removed = links.pop(idx)
+    now = _iqac_now()
+    actor = _iqac_actor()
+    it["updated_at"] = now
+    it["updated_by"] = actor
+    it.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": "Link Removed",
+        "from_status": it["status"],
+        "to_status": it["status"],
+        "note": f"Removed link: {removed.get('title', '')}",
+    })
+    _save_iqac(data)
+    return jsonify({"ok": True, "item": it})
+
+
+@app.route("/api/iqac/bulk-due-date", methods=["POST"])
+@admin_required
+def api_iqac_bulk_due_date():
+    body = request.get_json(force=True) or {}
+    due_date = (body.get("due_date") or "").strip()
+    ids = set(body.get("ids") or [])
+    year = (body.get("academic_year") or "").strip()
+    data = _load_iqac()
+    now = _iqac_now()
+    actor = _iqac_actor(body)
+    count = 0
+    for it in data["items"]:
+        if ids and it["id"] not in ids:
+            continue
+        if year and year != "ALL" and it.get("academic_year") != year:
+            continue
+        it["due_date"] = due_date
+        it["updated_at"] = now
+        it["updated_by"] = actor
+        count += 1
+    _save_iqac(data)
+    return jsonify({"ok": True, "updated": count})
+
+
+@app.route("/api/iqac/clone-year", methods=["POST"])
+@admin_required
+def api_iqac_clone_year():
+    body = request.get_json(force=True) or {}
+    from_year = (body.get("from_year") or "").strip()
+    to_year = (body.get("to_year") or "").strip()
+    if not from_year or not to_year or from_year == to_year:
+        return jsonify({"error": "Provide distinct source and target academic years"}), 400
+    data = _load_iqac()
+    src = [i for i in data["items"] if i.get("academic_year") == from_year]
+    if not src:
+        return jsonify({"error": f"No allocations found for {from_year}"}), 404
+    if any(i.get("academic_year") == to_year for i in data["items"]):
+        return jsonify({"error": f"Allocations already exist for {to_year}"}), 400
+    now = _iqac_now()
+    actor = _iqac_actor(body)
+    for it in src:
+        data["items"].append({
+            "id": f"IQAC-{uuid.uuid4().hex[:8].upper()}",
+            "academic_year": to_year,
+            "s_no": it["s_no"],
+            "file_name": it["file_name"],
+            "category": it["category"],
+            "incharges": list(it["incharges"]),
+            "status": "Pending",
+            "due_date": "",
+            "remarks": "",
+            "links": [],
+            "files": [],
+            "updated_at": now,
+            "updated_by": actor,
+            "history": [
+                {
+                    "at": now,
+                    "by": actor,
+                    "action": "Cloned",
+                    "from_status": "",
+                    "to_status": "Pending",
+                    "note": f"Cloned from {from_year}",
+                }
+            ],
+        })
+    if to_year not in data["academic_years"]:
+        data["academic_years"].append(to_year)
+    _save_iqac(data)
+    return jsonify({"ok": True, "cloned": len(src), "to_year": to_year})
+
+
+@app.route("/api/iqac/export/excel", methods=["GET"])
+@login_required
+def api_iqac_export_excel():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+
+    year = request.args.get("year", "2026-2027").strip()
+    data = _load_iqac()
+    items = [i for i in data.get("items", []) if year == "ALL" or i.get("academic_year") == year]
+    items.sort(key=lambda x: (int(x.get("s_no") or 0), x.get("id") or ""))
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "IQAC_File_Status"
+    ws.append([f"HINDUSTHAN INSTITUTE OF TECHNOLOGY — {data.get('department', 'DEPARTMENT OF SCIENCE AND HUMANITIES')}"])
+    ws.append([f"IQAC LIST OF FILE INCHARGES & STATUS ({year})"])
+    ws[1][0].font = Font(bold=True, size=13, color="16213E")
+    ws[2][0].font = Font(bold=True, size=11, color="16213E")
+
+    headers = ["S.No", "ID", "Academic Year", "Name of the Faculty", "File Allotted", "Category", "Status", "Due Date", "Files/Links", "Last Updated", "Updated By", "Remarks"]
+    ws.append(headers)
+    for cell in ws[3]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for it in items:
+        att_cnt = len(it.get("files", [])) + len(it.get("links", []))
+        ws.append([
+            it.get("s_no", ""),
+            it.get("id", ""),
+            it.get("academic_year", ""),
+            ", ".join(it.get("incharges", [])),
+            it.get("file_name", ""),
+            it.get("category", ""),
+            it.get("status", "Pending"),
+            it.get("due_date", "") or "—",
+            att_cnt,
+            it.get("updated_at", "") or "—",
+            it.get("updated_by", "") or "—",
+            it.get("remarks", "") or "—",
+        ])
+
+    for i, w in enumerate([7, 13, 14, 34, 48, 24, 15, 13, 12, 18, 20, 36], 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # Sheet 2: Faculty-wise Completion Summary
+    ws2 = wb.create_sheet("Faculty_Summary")
+    ws2.append([f"IQAC Faculty-wise Completion Summary ({year})"])
+    ws2[1][0].font = Font(bold=True, size=12, color="16213E")
+    ws2.append(["Faculty Name", "Total Allotted", "Pending", "In Progress", "Submitted", "Needs Revision", "Verified", "Completion %"])
+    for cell in ws2[2]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+
+    fac_stats = {}
+    for it in items:
+        st = it.get("status", "Pending")
+        for fac in it.get("incharges", []):
+            d = fac_stats.setdefault(fac, {"total": 0, "Pending": 0, "In Progress": 0, "Submitted": 0, "Needs Revision": 0, "Verified": 0})
+            d["total"] += 1
+            if st in d:
+                d[st] += 1
+    for fac in sorted(fac_stats.keys(), key=lambda x: x.lower()):
+        d = fac_stats[fac]
+        done = d["Submitted"] + d["Verified"]
+        pct = round(done * 100.0 / d["total"], 1) if d["total"] else 0.0
+        ws2.append([fac, d["total"], d["Pending"], d["In Progress"], d["Submitted"], d["Needs Revision"], d["Verified"], f"{pct}%"])
+    for i, w in enumerate([30, 14, 12, 13, 12, 16, 12, 14], 1):
+        ws2.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"HIT_IQAC_Files_{safe(year)}.xlsx",
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  HR — Faculty Recruitment (Science & Humanities: English, Tamil, Maths, Chem, Phy)
+# ══════════════════════════════════════════════════════════════════════════════
+HR_DISCIPLINES = ["English", "Tamil", "Mathematics", "Chemistry", "Physics"]
+HR_DESIGNATIONS = [
+    "Assistant Professor",
+    "Associate Professor",
+    "Professor",
+    "Teaching Fellow",
+    "Lab Assistant",
+]
+HR_STAGES = [
+    "Applied",
+    "Shortlisted",
+    "Interview / Demo Scheduled",
+    "Selected",
+    "Offer Issued",
+    "Joined",
+    "On Hold",
+    "Rejected",
+    "Withdrawn",
+]
+HR_RECOMMENDATIONS = [
+    "",
+    "Strongly Recommended",
+    "Recommended",
+    "Reserve / Waitlist",
+    "Not Recommended",
+]
+
+HR_INSTITUTION = {
+    "trust": "Hindusthan Educational & Charitable Trust",
+    "college": "Hindusthan Institute of Technology",
+    "address": "Valley Campus, Othakkalmandapam Post, Coimbatore – 641032",
+    "department": "Department of Science and Humanities (S&H)",
+}
+
+
+def _hr_now():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _load_hr():
+    data = load_json(HR_FILE, None)
+    if data is None or not isinstance(data, dict) or "vacancies" not in data:
+        now = _hr_now()
+        vacancies = []
+        for idx, disc in enumerate(HR_DISCIPLINES, 1):
+            vacancies.append({
+                "id": f"VAC-{idx:03d}",
+                "academic_year": "2026-2027",
+                "discipline": disc,
+                "designation": "Assistant Professor",
+                "posts": 1,
+                "qualification_req": f"M.A./M.Sc. in {disc} with NET/SET/Ph.D. as per AICTE / Anna University norms",
+                "specialization": "",
+                "target_date": "",
+                "status": "Open",
+                "notes": "",
+                "created_at": now,
+            })
+        data = {
+            "vacancies": vacancies,
+            "candidates": [],
+        }
+        save_json(HR_FILE, data)
+    return data
+
+
+def _save_hr(data):
+    save_json(HR_FILE, data)
+
+
+def _hr_find_vacancy(data, vid):
+    return next((v for v in data.get("vacancies", []) if v.get("id") == vid), None)
+
+
+def _hr_find_candidate(data, cid):
+    return next((c for c in data.get("candidates", []) if c.get("id") == cid), None)
+
+
+def _hr_actor():
+    return session.get("name") or session.get("user") or "User"
+
+
+@app.route("/api/hr/data", methods=["GET"])
+@login_required
+def api_hr_data():
+    data = _load_hr()
+    return jsonify({
+        "institution": HR_INSTITUTION,
+        "disciplines": HR_DISCIPLINES,
+        "designations": HR_DESIGNATIONS,
+        "stages": HR_STAGES,
+        "recommendations": HR_RECOMMENDATIONS,
+        "vacancies": data.get("vacancies", []),
+        "candidates": data.get("candidates", []),
+    })
+
+
+@app.route("/api/hr/vacancies", methods=["POST"])
+@admin_required
+def api_hr_vacancy_create():
+    b = request.get_json(force=True) or {}
+    disc = (b.get("discipline") or "").strip()
+    if disc not in HR_DISCIPLINES:
+        return jsonify({"error": "Invalid S&H discipline"}), 400
+    try:
+        posts = max(1, int(b.get("posts") or 1))
+    except (TypeError, ValueError):
+        posts = 1
+    data = _load_hr()
+    vac = {
+        "id": f"VAC-{uuid.uuid4().hex[:6].upper()}",
+        "academic_year": (b.get("academic_year") or "2026-2027").strip(),
+        "discipline": disc,
+        "designation": (b.get("designation") or "Assistant Professor").strip(),
+        "posts": posts,
+        "qualification_req": (b.get("qualification_req") or "").strip(),
+        "specialization": (b.get("specialization") or "").strip(),
+        "target_date": (b.get("target_date") or "").strip(),
+        "status": (b.get("status") or "Open").strip(),
+        "notes": (b.get("notes") or "").strip(),
+        "created_at": _hr_now(),
+    }
+    data["vacancies"].append(vac)
+    _save_hr(data)
+    return jsonify({"ok": True, "vacancy": vac})
+
+
+@app.route("/api/hr/vacancies/<vid>", methods=["PUT"])
+@admin_required
+def api_hr_vacancy_edit(vid):
+    b = request.get_json(force=True) or {}
+    data = _load_hr()
+    vac = _hr_find_vacancy(data, vid)
+    if not vac:
+        return jsonify({"error": "Vacancy not found"}), 404
+    if "discipline" in b and b["discipline"] in HR_DISCIPLINES:
+        vac["discipline"] = b["discipline"]
+    if "designation" in b:
+        vac["designation"] = (b.get("designation") or vac["designation"]).strip()
+    if "posts" in b:
+        try:
+            vac["posts"] = max(1, int(b.get("posts") or 1))
+        except (TypeError, ValueError):
+            pass
+    for k in ("academic_year", "qualification_req", "specialization", "target_date", "status", "notes"):
+        if k in b:
+            vac[k] = (b.get(k) or "").strip()
+    _save_hr(data)
+    return jsonify({"ok": True, "vacancy": vac})
+
+
+@app.route("/api/hr/vacancies/<vid>", methods=["DELETE"])
+@admin_required
+def api_hr_vacancy_delete(vid):
+    data = _load_hr()
+    before = len(data["vacancies"])
+    data["vacancies"] = [v for v in data["vacancies"] if v.get("id") != vid]
+    if len(data["vacancies"]) == before:
+        return jsonify({"error": "Vacancy not found"}), 404
+    _save_hr(data)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/hr/candidates", methods=["POST"])
+@login_required
+def api_hr_candidate_create():
+    b = request.get_json(force=True) or {}
+    name = (b.get("name") or "").strip()
+    disc = (b.get("discipline") or "").strip()
+    if not name or disc not in HR_DISCIPLINES:
+        return jsonify({"error": "Candidate name and valid S&H discipline are required"}), 400
+    stage = (b.get("stage") or "Applied").strip()
+    if stage not in HR_STAGES:
+        stage = "Applied"
+    now = _hr_now()
+    actor = _hr_actor()
+    cand = {
+        "id": f"CAN-{uuid.uuid4().hex[:7].upper()}",
+        "vacancy_id": (b.get("vacancy_id") or "").strip(),
+        "name": name,
+        "discipline": disc,
+        "designation": (b.get("designation") or "Assistant Professor").strip(),
+        "qualification": (b.get("qualification") or "").strip(),
+        "net_set_phd": (b.get("net_set_phd") or "").strip(),
+        "specialization": (b.get("specialization") or "").strip(),
+        "experience_years": (b.get("experience_years") or "").strip(),
+        "publications": (b.get("publications") or "").strip(),
+        "current_org": (b.get("current_org") or "").strip(),
+        "expected_pay": (b.get("expected_pay") or "").strip(),
+        "notice_period": (b.get("notice_period") or "").strip(),
+        "phone": (b.get("phone") or "").strip(),
+        "email": (b.get("email") or "").strip(),
+        "city": (b.get("city") or "").strip(),
+        "stage": stage,
+        "interview_date": (b.get("interview_date") or "").strip(),
+        "interview_time": (b.get("interview_time") or "").strip(),
+        "interview_mode": (b.get("interview_mode") or "In-Person (Valley Campus)").strip(),
+        "panel_members": (b.get("panel_members") or "").strip(),
+        "scores": {"subject": 0, "demo": 0, "research": 0, "attitude": 0, "total": 0},
+        "recommendation": "",
+        "remarks": (b.get("remarks") or "").strip(),
+        "resume_link": (b.get("resume_link") or "").strip(),
+        "files": [],
+        "onboarded": False,
+        "staff_id": "",
+        "joining_date": (b.get("joining_date") or "").strip(),
+        "offered_pay": (b.get("offered_pay") or "").strip(),
+        "created_at": now,
+        "updated_at": now,
+        "updated_by": actor,
+        "history": [
+            {"at": now, "by": actor, "action": "Candidate Added", "stage": stage, "note": f"Applied for {disc}"}
+        ],
+    }
+    data = _load_hr()
+    data["candidates"].append(cand)
+    _save_hr(data)
+    return jsonify({"ok": True, "candidate": cand})
+
+
+@app.route("/api/hr/candidates/<cid>", methods=["PUT"])
+@login_required
+def api_hr_candidate_update(cid):
+    b = request.get_json(force=True) or {}
+    data = _load_hr()
+    cand = _hr_find_candidate(data, cid)
+    if not cand:
+        return jsonify({"error": "Candidate not found"}), 404
+
+    old_stage = cand.get("stage", "Applied")
+    for k in (
+        "vacancy_id", "name", "designation", "qualification", "net_set_phd",
+        "specialization", "experience_years", "publications", "current_org",
+        "expected_pay", "notice_period", "phone", "email", "city",
+        "interview_date", "interview_time", "interview_mode", "panel_members",
+        "recommendation", "remarks", "resume_link", "joining_date", "offered_pay"
+    ):
+        if k in b:
+            cand[k] = (b.get(k) or "").strip()
+
+    if "discipline" in b and b["discipline"] in HR_DISCIPLINES:
+        cand["discipline"] = b["discipline"]
+
+    if "stage" in b and b["stage"] in HR_STAGES:
+        cand["stage"] = b["stage"]
+
+    if "scores" in b and isinstance(b["scores"], dict):
+        sc = b["scores"]
+        def _num(val):
+            try:
+                return max(0.0, min(10.0, float(val or 0)))
+            except (TypeError, ValueError):
+                return 0.0
+        s_sub = _num(sc.get("subject"))
+        s_dem = _num(sc.get("demo"))
+        s_res = _num(sc.get("research"))
+        s_att = _num(sc.get("attitude"))
+        cand["scores"] = {
+            "subject": s_sub,
+            "demo": s_dem,
+            "research": s_res,
+            "attitude": s_att,
+            "total": round(s_sub + s_dem + s_res + s_att, 1),
+        }
+
+    now = _hr_now()
+    actor = _hr_actor()
+    cand["updated_at"] = now
+    cand["updated_by"] = actor
+    new_stage = cand["stage"]
+    action = f"Stage: {old_stage} → {new_stage}" if new_stage != old_stage else "Profile / Evaluation Updated"
+    cand.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": action,
+        "stage": new_stage,
+        "note": cand.get("remarks") or "—",
+    })
+    _save_hr(data)
+    return jsonify({"ok": True, "candidate": cand})
+
+
+@app.route("/api/hr/candidates/<cid>", methods=["DELETE"])
+@admin_required
+def api_hr_candidate_delete(cid):
+    data = _load_hr()
+    before = len(data["candidates"])
+    data["candidates"] = [c for c in data["candidates"] if c.get("id") != cid]
+    if len(data["candidates"]) == before:
+        return jsonify({"error": "Candidate not found"}), 404
+    blob_delete_prefix(f"hr/{cid}/")
+    _save_hr(data)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/hr/candidates/<cid>/upload", methods=["POST"])
+@login_required
+def api_hr_candidate_upload(cid):
+    data = _load_hr()
+    cand = _hr_find_candidate(data, cid)
+    if not cand:
+        return jsonify({"error": "Candidate not found"}), 404
+    if "file" not in request.files:
+        return jsonify({"error": "No file selected"}), 400
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"error": "Empty filename"}), 400
+    raw = f.read()
+    if len(raw) > 15 * 1024 * 1024:
+        return jsonify({"error": "File exceeds 15 MB limit"}), 400
+
+    blob_id = uuid.uuid4().hex[:10]
+    ctype = f.mimetype or "application/octet-stream"
+    blob_set(f"hr/{cid}/{blob_id}", raw, ctype)
+    now = _hr_now()
+    actor = _hr_actor()
+    doc_type = (request.form.get("doc_type") or "Resume / Document").strip()
+    meta = {
+        "id": blob_id,
+        "name": f.filename,
+        "doc_type": doc_type,
+        "size": len(raw),
+        "uploaded_by": actor,
+        "uploaded_at": now,
+    }
+    cand.setdefault("files", []).append(meta)
+    cand["updated_at"] = now
+    cand["updated_by"] = actor
+    cand.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": "Document Uploaded",
+        "stage": cand["stage"],
+        "note": f"{doc_type}: {f.filename}",
+    })
+    _save_hr(data)
+    return jsonify({"ok": True, "file": meta, "candidate": cand})
+
+
+@app.route("/api/hr/candidates/<cid>/download/<blob_id>", methods=["GET"])
+@login_required
+def api_hr_candidate_download(cid, blob_id):
+    data = _load_hr()
+    cand = _hr_find_candidate(data, cid)
+    if not cand:
+        return jsonify({"error": "Candidate not found"}), 404
+    meta = next((m for m in cand.get("files", []) if m.get("id") == blob_id), None)
+    res = blob_get(f"hr/{cid}/{blob_id}")
+    if not res:
+        return jsonify({"error": "File not found"}), 404
+    raw, ctype = res
+    fname = meta.get("name", f"hr_{blob_id}") if meta else f"hr_{blob_id}"
+    return send_file(io.BytesIO(raw), mimetype=ctype or "application/octet-stream", as_attachment=True, download_name=fname)
+
+
+@app.route("/api/hr/candidates/<cid>/attachment/<blob_id>", methods=["DELETE"])
+@login_required
+def api_hr_candidate_del_att(cid, blob_id):
+    data = _load_hr()
+    cand = _hr_find_candidate(data, cid)
+    if not cand:
+        return jsonify({"error": "Candidate not found"}), 404
+    before = len(cand.get("files", []))
+    cand["files"] = [m for m in cand.get("files", []) if m.get("id") != blob_id]
+    if len(cand["files"]) == before:
+        return jsonify({"error": "Attachment not found"}), 404
+    blob_delete(f"hr/{cid}/{blob_id}")
+    _save_hr(data)
+    return jsonify({"ok": True, "candidate": cand})
+
+
+@app.route("/api/hr/candidates/<cid>/onboard", methods=["POST"])
+@admin_required
+def api_hr_onboard(cid):
+    b = request.get_json(force=True) or {}
+    staff_code = (b.get("staff_code") or "").strip().upper()
+    if not staff_code:
+        return jsonify({"error": "Staff Code is required to onboard into Staff Database"}), 400
+
+    data = _load_hr()
+    cand = _hr_find_candidate(data, cid)
+    if not cand:
+        return jsonify({"error": "Candidate not found"}), 404
+
+    staff = get_staff_list()
+    if any((s.get("staff_code") or "").upper() == staff_code for s in staff):
+        return jsonify({"error": f"Staff Code '{staff_code}' already exists in Staff Database"}), 400
+
+    sid = f"stf_{uuid.uuid4().hex[:8]}"
+    qual = cand.get("qualification") or ""
+    if cand.get("net_set_phd"):
+        qual = f"{qual} ({cand['net_set_phd']})".strip() if qual else cand["net_set_phd"]
+    rec = {
+        "id": sid,
+        "staff_code": staff_code,
+        "name": cand["name"],
+        "department": "S&H",
+        "designation": cand.get("designation") or "Assistant Professor",
+        "qualification": qual,
+        "email": cand.get("email") or "",
+        "phone": cand.get("phone") or "",
+        "joining_date": (b.get("joining_date") or cand.get("joining_date") or today()).strip(),
+        "advisor_section": "",
+        "subjects": [cand["discipline"]],
+        "status": "Active",
+    }
+    staff.append(rec)
+    save_staff_list(staff)
+    background_backup("hr_onboard")
+
+    now = _hr_now()
+    actor = _hr_actor()
+    cand["onboarded"] = True
+    cand["staff_id"] = sid
+    cand["stage"] = "Joined"
+    cand["joining_date"] = rec["joining_date"]
+    cand["updated_at"] = now
+    cand["updated_by"] = actor
+    cand.setdefault("history", []).insert(0, {
+        "at": now,
+        "by": actor,
+        "action": "Onboarded to Staff Database",
+        "stage": "Joined",
+        "note": f"Created Staff record {staff_code} (S&H - {cand['discipline']})",
+    })
+    _save_hr(data)
+    return jsonify({"ok": True, "candidate": cand, "staff": rec})
+
+
+@app.route("/api/hr/export/excel", methods=["GET"])
+@login_required
+def api_hr_export_excel():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+
+    data = _load_hr()
+    wb = openpyxl.Workbook()
+
+    # Sheet 1: Vacancies
+    ws1 = wb.active
+    ws1.title = "S&H_Vacancies"
+    ws1.append([f"{HR_INSTITUTION['college']} ({HR_INSTITUTION['address']})"])
+    ws1.append([f"{HR_INSTITUTION['trust']} — {HR_INSTITUTION['department']} Recruitment"])
+    ws1[1][0].font = Font(bold=True, size=13, color="16213E")
+    ws1[2][0].font = Font(bold=True, size=11, color="16213E")
+    ws1.append(["Vacancy ID", "Academic Year", "Discipline", "Designation", "Posts", "Qualification Required", "Specialization", "Target Date", "Status"])
+    for cell in ws1[3]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+    for v in data.get("vacancies", []):
+        ws1.append([v.get("id"), v.get("academic_year"), v.get("discipline"), v.get("designation"), v.get("posts"), v.get("qualification_req"), v.get("specialization"), v.get("target_date") or "—", v.get("status")])
+    for i, w in enumerate([12, 14, 15, 22, 8, 42, 22, 13, 12], 1):
+        ws1.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # Sheet 2: Candidates & Scores
+    ws2 = wb.create_sheet("Candidates_&_Scores")
+    ws2.append(["Candidate ID", "Name", "Discipline", "Designation", "Qualification", "NET/SET/PhD", "Exp (Yrs)", "Phone", "Email", "Stage", "Interview Date", "Panel", "Score (/40)", "Recommendation", "Onboarded", "Remarks"])
+    for cell in ws2[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+    for c in data.get("candidates", []):
+        sc = c.get("scores") or {}
+        ws2.append([
+            c.get("id"), c.get("name"), c.get("discipline"), c.get("designation"),
+            c.get("qualification"), c.get("net_set_phd"), c.get("experience_years"),
+            c.get("phone"), c.get("email"), c.get("stage"),
+            c.get("interview_date") or "—", c.get("panel_members") or "—",
+            sc.get("total", 0), c.get("recommendation") or "—",
+            "Yes" if c.get("onboarded") else "No", c.get("remarks") or "—"
+        ])
+    for i, w in enumerate([13, 24, 14, 20, 18, 15, 10, 14, 24, 22, 14, 24, 12, 22, 11, 30], 1):
+        ws2.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # Sheet 3: Discipline Summary
+    ws3 = wb.create_sheet("Discipline_Summary")
+    ws3.append(["Discipline", "Open Posts", "Total Applicants", "Shortlisted", "Interview Scheduled", "Selected / Offered", "Joined"])
+    for cell in ws3[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="16213E")
+    for disc in HR_DISCIPLINES:
+        open_p = sum(int(v.get("posts") or 0) for v in data.get("vacancies", []) if v.get("discipline") == disc and v.get("status") == "Open")
+        cands = [c for c in data.get("candidates", []) if c.get("discipline") == disc]
+        ws3.append([
+            disc, open_p, len(cands),
+            sum(1 for c in cands if c.get("stage") == "Shortlisted"),
+            sum(1 for c in cands if c.get("stage") == "Interview / Demo Scheduled"),
+            sum(1 for c in cands if c.get("stage") in ("Selected", "Offer Issued")),
+            sum(1 for c in cands if c.get("stage") == "Joined"),
+        ])
+    for i, w in enumerate([16, 13, 16, 13, 20, 18, 12], 1):
+        ws3.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="HIT_SH_HR_Recruitment.xlsx")
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 if __name__ == "__main__":

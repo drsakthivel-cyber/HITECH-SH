@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>Timetable Management — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --warn:#9A6700; --warn-bg:#FFF6E5;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+  header h1{font-size:17px;margin:0;font-weight:600;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:1320px;margin:0 auto;padding:22px 18px 60px;}
+  .tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;align-items:center;justify-content:space-between;}
+  .tab{background:#fff;border:1px solid var(--border);color:var(--navy);padding:9px 18px;border-radius:8px;font-weight:600;font-size:13.5px;cursor:pointer;}
+  .tab.on{background:var(--navy);color:#fff;border-color:var(--navy);}
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:18px;}
+  .card h2{margin:0 0 12px;font-size:15px;color:var(--navy);font-weight:700;}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;}
+  .field{display:flex;flex-direction:column;gap:5px;min-width:150px;}
+  .field label{font-size:12px;color:var(--grey);font-weight:600;}
+  select,input[type=text]{padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff;width:100%;}
+  button{background:var(--navy);color:#fff;border:none;padding:9px 15px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button.secondary:hover{background:#EEF0F6;}
+  button.danger{background:#fff;color:var(--bad);border:1px solid var(--bad);}
+  button.sm{padding:6px 11px;font-size:12px;}
+  .meta-bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px;padding:12px;background:var(--grey-bg);border-radius:8px;}
+  .tt-wrap{overflow-x:auto;margin-top:14px;}
+  table.tt{width:100%;border-collapse:collapse;table-layout:fixed;min-width:920px;}
+  table.tt th,table.tt td{border:1px solid var(--border);padding:7px 6px;text-align:center;vertical-align:middle;}
+  table.tt th{background:var(--navy);color:#fff;font-size:11.5px;font-weight:700;}
+  table.tt th .ptime{display:block;font-weight:400;font-size:10px;color:#CBD5E1;margin-top:2px;}
+  table.tt th.brk,table.tt td.brk{width:28px;background:#EFECE3;color:#6B7280;font-size:10px;font-weight:700;writing-mode:vertical-rl;transform:rotate(180deg);padding:4px 2px;}
+  table.tt td.day{background:var(--grey-bg);font-weight:700;color:var(--navy);width:102px;font-size:12.5px;}
+  table.tt td.slot{height:76px;cursor:pointer;transition:background .12s;font-size:12px;}
+  table.tt td.slot:hover{background:#F0F3FA;}
+  table.tt td.slot.filled{background:#F8FAFC;}
+  table.tt td.slot.prac{background:#F0FDF4;}
+  .s-code{font-weight:700;color:var(--navy);font-size:12px;}
+  .s-name{color:#475569;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .s-staff{color:var(--good);font-weight:600;font-size:10.5px;margin-top:2px;}
+  .s-room{display:inline-block;background:#EEF0F6;color:var(--navy);border-radius:4px;padding:1px 5px;font-size:9.5px;margin-top:2px;}
+  .s-empty{color:#B0B7C3;font-size:11px;}
+  table.subtbl{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:16px;}
+  table.subtbl th,table.subtbl td{border:1px solid var(--border);padding:7px 10px;text-align:left;}
+  table.subtbl th{background:var(--grey-bg);color:var(--navy);font-size:11px;text-transform:uppercase;}
+  .msg{padding:10px 14px;border-radius:7px;font-size:13px;margin-top:12px;}
+  .msg.ok{background:var(--good-bg);color:var(--good);}
+  .msg.err{background:var(--bad-bg);color:var(--bad);}
+  .msg.warn{background:var(--warn-bg);color:var(--warn);}
+  .modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.5);display:none;align-items:center;justify-content:center;z-index:1000;padding:16px;}
+  .modal-bg.open{display:flex;}
+  .modal{background:#fff;border-radius:12px;max-width:540px;width:100%;max-height:90vh;overflow-y:auto;padding:22px 24px;box-shadow:0 18px 45px rgba(0,0,0,.22);}
+  .modal h2{margin:0 0 14px;font-size:16px;color:var(--navy);display:flex;justify-content:space-between;align-items:center;}
+  .badge{background:var(--gold);color:#16213E;padding:4px 11px;border-radius:20px;font-size:12px;font-weight:700;}
+  @media print{
+    header a.back, .no-print{display:none!important;}
+    body{background:#fff;}
+    .card{border:none;padding:0;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Timetable Management</h1>
+    <div class="sub">Hindusthan Institute of Technology &mdash; Section &amp; Faculty Weekly Schedules</div>
+  </div>
+  <a class="back" href="/app">&larr; Back to Dashboard</a>
+</header>
+
+<main>
+  <!-- BULK UPLOAD CARD -->
+  <div class="card no-print">
+    <h2>Bulk Upload Timetable (PDF or Excel)</h2>
+    <div class="row" style="justify-content:space-between;">
+      <div class="row">
+        <input type="file" id="pdfFile" accept="application/pdf" style="display:none;">
+        <button id="pdfUploadBtn">Upload Master Timetable PDF</button>
+        <input type="file" id="xlsFile" accept=".xlsx,.xls" style="display:none;">
+        <button class="secondary" id="xlsUploadBtn">Upload Excel</button>
+        <button class="secondary" id="xlsTplBtn">Download Excel Template</button>
+      </div>
+      <div style="font-size:12px;color:var(--grey);">
+        PDF upload automatically extracts all pages, rooms, advisors, subject-faculty mappings &amp; adds missing staff to Staff Database.
+      </div>
+    </div>
+    <div id="bulkMsg"></div>
+  </div>
+
+  <div class="tabs no-print">
+    <div style="display:flex;gap:8px;">
+      <button class="tab on" id="tabSec" onclick="switchMode('sec')">Section Timetable</button>
+      <button class="tab" id="tabStaff" onclick="switchMode('staff')">Staff Timetable &amp; Workload</button>
+    </div>
+    <div id="secHoursBadge"></div>
+  </div>
+
+  <!-- SECTION VIEW -->
+  <div id="secView" class="card">
+    <div class="row no-print" style="justify-content:space-between;">
+      <div class="row">
+        <div class="field">
+          <label>Section</label>
+          <select id="secSelect"></select>
+        </div>
+        <div class="field">
+          <label>Copy From Section</label>
+          <select id="copyFrom"><option value="">— Select —</option></select>
+        </div>
+        <button class="secondary" id="copyBtn">Copy</button>
+      </div>
+      <div class="row">
+        <button class="secondary" id="periodsBtn">Period Timings</button>
+        <button class="secondary" id="exportSecBtn">Export Excel</button>
+        <button onclick="window.print()">Print</button>
+      </div>
+    </div>
+
+    <div class="meta-bar" id="metaBar">
+      <div class="field"><label>Room No</label><input type="text" id="mRoomMeta" placeholder="e.g. G06"></div>
+      <div class="field"><label>w.e.f</label><input type="text" id="mWefMeta" placeholder="e.g. 27.08.2026"></div>
+      <div class="field"><label>Class Advisor 1</label><input type="text" id="mAdv1Meta" placeholder="Advisor 1"></div>
+      <div class="field"><label>Advisor 2</label><input type="text" id="mAdv2Meta" placeholder="Advisor 2"></div>
+      <div style="display:flex;align-items:flex-end;" class="no-print"><button class="secondary sm" id="saveMetaBtn">Save Info</button></div>
+    </div>
+
+    <div id="secMsg"></div>
+    <div class="tt-wrap" id="secGrid"></div>
+    <div id="subSummary"></div>
+  </div>
+
+  <!-- STAFF VIEW -->
+  <div id="staffView" class="card" style="display:none;">
+    <div class="row no-print" style="justify-content:space-between;">
+      <div class="row">
+        <div class="field" style="min-width:260px;">
+          <label>Select Staff Member</label>
+          <select id="staffSelect"></select>
+        </div>
+        <div id="workloadBadge"></div>
+      </div>
+      <div class="row">
+        <button class="secondary" id="exportStaffBtn">Export Excel</button>
+        <button onclick="window.print()">Print</button>
+      </div>
+    </div>
+    <div class="tt-wrap" id="staffGrid"></div>
+  </div>
+</main>
+
+<!-- SLOT MODAL -->
+<div class="modal-bg" id="slotModal">
+  <div class="modal">
+    <h2>
+      <span id="slotTitle">Edit Slot</span>
+      <button type="button" class="secondary sm" onclick="closeSlotModal()">Close</button>
+    </h2>
+    <div class="field" style="margin-bottom:10px;">
+      <label>Subject (from Section Subject Group)</label>
+      <select id="mSubSelect"></select>
+    </div>
+    <div class="row" style="margin-bottom:10px;">
+      <div class="field" style="flex:1;"><label>Subject Code</label><input type="text" id="mSubCode" placeholder="e.g. 26MA103"></div>
+      <div class="field" style="flex:1.4;"><label>Subject Name</label><input type="text" id="mSubName" placeholder="e.g. Applied Calculus"></div>
+      <div class="field" style="flex:.8;"><label>Type</label>
+        <select id="mSlotType"><option>Theory</option><option>Practical</option><option>Tutorial</option><option>General</option></select>
+      </div>
+    </div>
+    <div class="row" style="margin-bottom:10px;">
+      <div class="field" style="flex:1;"><label>Primary Staff</label><select id="mStaff"></select></div>
+      <div class="field" style="flex:1;"><label>2nd Staff (Combined Lab)</label><select id="mStaff2"></select></div>
+    </div>
+    <div class="field" style="margin-bottom:10px;">
+      <label>Room / Lab</label>
+      <input type="text" id="mRoom" placeholder="e.g. G06 / CSE Lab 1">
+    </div>
+    <div id="slotMsg"></div>
+    <div style="display:flex;justify-content:space-between;gap:10px;margin-top:16px;">
+      <button type="button" class="danger" id="clearSlotBtn">Clear Slot</button>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="secondary" onclick="closeSlotModal()">Cancel</button>
+        <button type="button" id="saveSlotBtn">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PERIODS MODAL -->
+<div class="modal-bg" id="periodsModal">
+  <div class="modal">
+    <h2>
+      <span>Configure Period Timings</span>
+      <button type="button" class="secondary sm" onclick="document.getElementById('periodsModal').classList.remove('open')">Close</button>
+    </h2>
+    <div id="periodsRows"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+      <button type="button" class="secondary" onclick="document.getElementById('periodsModal').classList.remove('open')">Cancel</button>
+      <button type="button" id="savePeriodsBtn">Save Timings</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let ttData = {days:[], periods:[], schedules:{}, meta:{}, sections:[]};
+let staffList = [], secSubjects = [];
+let curSlot = null;
+
+function esc(s){return String(s||"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
+async function api(url, opts={}){
+  const r = await fetch(url, opts);
+  if(r.status === 401){ window.location.href = "/login"; return null; }
+  return r;
+}
+function showMsg(id, txt, type="ok"){
+  document.getElementById(id).innerHTML = txt ? `<div class="msg ${type}">${esc(txt)}</div>` : "";
+}
+
+async function init(){
+  const me = await api("/api/auth/me");
+  if(!me) return;
+  await reloadAll();
+}
+
+async function reloadAll(keepSec=null){
+  const prevSec = keepSec || document.getElementById("secSelect").value;
+  const [ttRes, stRes] = await Promise.all([api("/api/timetable"), api("/api/staff")]);
+  if(ttRes) ttData = await ttRes.json();
+  if(stRes) staffList = await stRes.json();
+
+  const secOpts = (ttData.sections||[]).map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join("");
+  document.getElementById("secSelect").innerHTML = secOpts;
+  if(prevSec && (ttData.sections||[]).includes(prevSec)) document.getElementById("secSelect").value = prevSec;
+  document.getElementById("copyFrom").innerHTML = `<option value="">— Select —</option>` + secOpts;
+
+  const activeStaff = staffList.filter(s=>s.status==="Active");
+  const stOpts = `<option value="">— Select Staff —</option>` + activeStaff.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.staff_code)})</option>`).join("");
+  document.getElementById("staffSelect").innerHTML = stOpts;
+  document.getElementById("mStaff").innerHTML = stOpts;
+  document.getElementById("mStaff2").innerHTML = `<option value="">— None —</option>` + activeStaff.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+
+  await loadSectionSubjects();
+  renderSectionGrid();
+}
+
+async function loadSectionSubjects(){
+  const sec = document.getElementById("secSelect").value;
+  if(!sec) return;
+  const res = await api(`/api/subjects-for-section?section=${encodeURIComponent(sec)}`);
+  secSubjects = res ? await res.json() : [];
+  document.getElementById("mSubSelect").innerHTML = `<option value="">— Custom / Select Subject —</option>` +
+    secSubjects.map(s=>`<option value="${esc(s.code)}">${esc(s.code)} — ${esc(s.name)}</option>`).join("");
+}
+
+function switchMode(mode){
+  document.getElementById("tabSec").classList.toggle("on", mode==="sec");
+  document.getElementById("tabStaff").classList.toggle("on", mode==="staff");
+  document.getElementById("secView").style.display = mode==="sec" ? "block" : "none";
+  document.getElementById("staffView").style.display = mode==="staff" ? "block" : "none";
+}
+
+function renderSectionGrid(){
+  const sec = document.getElementById("secSelect").value;
+  const sched = (ttData.schedules||{})[sec] || {};
+  const meta = (ttData.meta||{})[sec] || {};
+  document.getElementById("mRoomMeta").value = meta.room || "";
+  document.getElementById("mWefMeta").value = meta.wef || "";
+  document.getElementById("mAdv1Meta").value = meta.advisor1 || "";
+  document.getElementById("mAdv2Meta").value = meta.advisor2 || "";
+
+  const periods = ttData.periods || [];
+  let filledCount = 0;
+  let html = `<table class="tt"><thead><tr><th>Day / Hour</th>`;
+  periods.forEach((p, idx)=>{
+    if(idx === 2) html += `<th class="brk">BREAK</th>`;
+    if(idx === 4) html += `<th class="brk">LUNCH</th>`;
+    html += `<th>${esc(p.label)} (${esc(p.session)})<span class="ptime">${esc(p.time)}</span></th>`;
+  });
+  html += `</tr></thead><tbody>`;
+
+  (ttData.days||[]).forEach((day, dIdx)=>{
+    const dSched = sched[day] || {};
+    html += `<tr><td class="day">${esc(day)}</td>`;
+    periods.forEach((p, pIdx)=>{
+      if(pIdx === 2) html += dIdx===0 ? `<td class="brk" rowspan="6">BREAK 10.55 - 11.20</td>` : "";
+      if(pIdx === 4) html += dIdx===0 ? `<td class="brk" rowspan="6">LUNCH 01.00 - 02.15</td>` : "";
+      const slot = dSched[String(p.num)];
+      if(slot){
+        filledCount++;
+        const isPrac = (slot.slot_type||"").toLowerCase() === "practical";
+        const staffTxt = [slot.staff_name, slot.staff2_name].filter(Boolean).join(" / ");
+        html += `<td class="slot filled ${isPrac?'prac':''}" onclick='openSlot(${JSON.stringify(day)}, ${p.num})'>
+          <div class="s-code">${esc(slot.subject_code||slot.subject_name)}</div>
+          ${slot.subject_code && slot.subject_name && slot.subject_name!==slot.subject_code ? `<div class="s-name">${esc(slot.subject_name)}</div>` : ""}
+          ${staffTxt ? `<div class="s-staff">${esc(staffTxt)}</div>` : ""}
+          ${slot.room ? `<div class="s-room">${esc(slot.room)}</div>` : ""}
+        </td>`;
+      } else {
+        html += `<td class="slot" onclick='openSlot(${JSON.stringify(day)}, ${p.num})'><span class="s-empty">+ Assign</span></td>`;
+      }
+    });
+    html += `</tr>`;
+  });
+  html += `</tbody></table>`;
+  document.getElementById("secGrid").innerHTML = html;
+  document.getElementById("secHoursBadge").innerHTML = `<span class="badge">${filledCount} / ${(ttData.days||[]).length * periods.length} Hours Assigned</span>`;
+
+  // Render Subject-Faculty Summary Table
+  const subs = meta.subjects || [];
+  if(subs.length){
+    document.getElementById("subSummary").innerHTML = `
+      <table class="subtbl">
+        <thead><tr><th>Division</th><th>Sub. Code</th><th>Subject Title</th><th>Hours</th><th>Faculty Incharge</th></tr></thead>
+        <tbody>${subs.map(s=>`<tr><td><strong>${esc(s.division)}</strong></td><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td>${esc(s.hours)}</td><td>${esc(s.faculty)}</td></tr>`).join("")}</tbody>
+      </table>`;
+  } else {
+    document.getElementById("subSummary").innerHTML = "";
+  }
+}
+
+function openSlot(day, pnum){
+  const sec = document.getElementById("secSelect").value;
+  curSlot = {section: sec, day, period: String(pnum)};
+  const existing = ((ttData.schedules||{})[sec]?.[day]||{})[String(pnum)] || null;
+  document.getElementById("slotTitle").textContent = `${sec} — ${day} (Period ${pnum})`;
+  document.getElementById("mSubSelect").value = existing ? (existing.subject_code||"") : "";
+  document.getElementById("mSubCode").value = existing ? (existing.subject_code||"") : "";
+  document.getElementById("mSubName").value = existing ? (existing.subject_name||"") : "";
+  document.getElementById("mSlotType").value = existing ? (existing.slot_type||"Theory") : "Theory";
+  document.getElementById("mStaff").value = existing ? (existing.staff_id||"") : "";
+  document.getElementById("mStaff2").value = existing ? (existing.staff2_id||"") : "";
+  document.getElementById("mRoom").value = existing ? (existing.room||"") : (document.getElementById("mRoomMeta").value||"");
+  showMsg("slotMsg", "");
+  document.getElementById("slotModal").classList.add("open");
+}
+function closeSlotModal(){ document.getElementById("slotModal").classList.remove("open"); }
+
+document.getElementById("mSubSelect").onchange = (e) => {
+  const found = secSubjects.find(s=>s.code===e.target.value);
+  if(found){
+    document.getElementById("mSubCode").value = found.code;
+    document.getElementById("mSubName").value = found.name;
+  }
+};
+
+async function saveSlot(force=false){
+  if(!curSlot) return;
+  const st1 = staffList.find(s=>s.id===document.getElementById("mStaff").value);
+  const st2 = staffList.find(s=>s.id===document.getElementById("mStaff2").value);
+  const payload = {
+    ...curSlot,
+    subject_code: document.getElementById("mSubCode").value.trim(),
+    subject_name: document.getElementById("mSubName").value.trim(),
+    slot_type: document.getElementById("mSlotType").value,
+    staff_id: st1 ? st1.id : "",
+    staff_name: st1 ? st1.name : "",
+    staff2_id: st2 ? st2.id : "",
+    staff2_name: st2 ? st2.name : "",
+    room: document.getElementById("mRoom").value.trim(),
+    force
+  };
+  const res = await api("/api/timetable/slot", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+  if(!res) return;
+  const d = await res.json();
+  if(res.status === 409){
+    const msg = (d.conflicts||[]).join(" | ");
+    document.getElementById("slotMsg").innerHTML = `<div class="msg warn"><strong>Conflict:</strong> ${esc(msg)}<div style="margin-top:8px;"><button type="button" class="sm" onclick="saveSlot(true)">Assign Anyway</button></div></div>`;
+    return;
+  }
+  if(!res.ok){ showMsg("slotMsg", d.error||"Failed", "err"); return; }
+  if(!ttData.schedules[curSlot.section]) ttData.schedules[curSlot.section] = {};
+  if(!ttData.schedules[curSlot.section][curSlot.day]) ttData.schedules[curSlot.section][curSlot.day] = {};
+  ttData.schedules[curSlot.section][curSlot.day][curSlot.period] = d.slot;
+  closeSlotModal();
+  renderSectionGrid();
+}
+document.getElementById("saveSlotBtn").onclick = () => saveSlot(false);
+
+document.getElementById("clearSlotBtn").onclick = async () => {
+  if(!curSlot) return;
+  const res = await api("/api/timetable/slot", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...curSlot, clear:true})});
+  if(!res || !res.ok) return;
+  if(ttData.schedules[curSlot.section]?.[curSlot.day]) delete ttData.schedules[curSlot.section][curSlot.day][curSlot.period];
+  closeSlotModal();
+  renderSectionGrid();
+};
+
+document.getElementById("saveMetaBtn").onclick = async () => {
+  const sec = document.getElementById("secSelect").value;
+  const payload = {
+    section: sec,
+    room: document.getElementById("mRoomMeta").value.trim(),
+    wef: document.getElementById("mWefMeta").value.trim(),
+    advisor1: document.getElementById("mAdv1Meta").value.trim(),
+    advisor2: document.getElementById("mAdv2Meta").value.trim(),
+  };
+  const res = await api("/api/timetable/meta", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+  if(!res || !res.ok) return;
+  const d = await res.json();
+  ttData.meta[sec] = {...(ttData.meta[sec]||{}), ...d.meta};
+  showMsg("secMsg", `Saved info for ${sec}`, "ok");
+};
+
+document.getElementById("secSelect").onchange = async () => {
+  showMsg("secMsg", "");
+  await loadSectionSubjects();
+  renderSectionGrid();
+};
+
+document.getElementById("copyBtn").onclick = async () => {
+  const from = document.getElementById("copyFrom").value;
+  const to = document.getElementById("secSelect").value;
+  if(!from || from === to){ showMsg("secMsg", "Choose a different source section", "err"); return; }
+  if(!confirm(`Copy timetable from ${from} into ${to}?`)) return;
+  const res = await api("/api/timetable/copy", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({from_section:from, to_section:to})});
+  if(!res) return;
+  const d = await res.json();
+  if(!res.ok){ showMsg("secMsg", d.error||"Copy failed", "err"); return; }
+  await reloadAll(to);
+  showMsg("secMsg", `Copied ${from} timetable to ${to}`, "ok");
+};
+
+document.getElementById("periodsBtn").onclick = () => {
+  document.getElementById("periodsRows").innerHTML = (ttData.periods||[]).map((p,i)=>`
+    <div class="row" style="margin-bottom:8px;">
+      <div class="field" style="min-width:70px;flex:.5;"><label>Label</label><input type="text" class="p-lbl" data-num="${p.num}" value="${esc(p.label)}"></div>
+      <div class="field" style="flex:1.4;"><label>Time</label><input type="text" class="p-time" value="${esc(p.time)}"></div>
+      <div class="field" style="min-width:80px;flex:.6;"><label>Session</label><select class="p-sess"><option ${p.session==="FN"?"selected":""}>FN</option><option ${p.session==="AN"?"selected":""}>AN</option></select></div>
+    </div>`).join("");
+  document.getElementById("periodsModal").classList.add("open");
+};
+
+document.getElementById("savePeriodsBtn").onclick = async () => {
+  const lbls = document.querySelectorAll(".p-lbl"), times = document.querySelectorAll(".p-time"), sess = document.querySelectorAll(".p-sess");
+  const periods = Array.from(lbls).map((el,i)=>({num:Number(el.dataset.num), label:el.value.trim()||`P${i+1}`, time:times[i].value.trim(), session:sess[i].value}));
+  const res = await api("/api/timetable/periods", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({periods})});
+  if(!res || !res.ok) return;
+  ttData.periods = periods;
+  document.getElementById("periodsModal").classList.remove("open");
+  renderSectionGrid();
+};
+
+document.getElementById("staffSelect").onchange = async () => {
+  const sid = document.getElementById("staffSelect").value;
+  if(!sid){ document.getElementById("staffGrid").innerHTML = ""; document.getElementById("workloadBadge").innerHTML = ""; return; }
+  const res = await api(`/api/timetable/staff/${encodeURIComponent(sid)}`);
+  if(!res || !res.ok) return;
+  const d = await res.json();
+  document.getElementById("workloadBadge").innerHTML = `<span class="badge">${d.total_hours} Periods / Week</span>`;
+  let html = `<table class="tt"><thead><tr><th>Day / Hour</th>` +
+    d.periods.map(p=>`<th>${esc(p.label)}<span class="ptime">${esc(p.time)}</span></th>`).join("") +
+    `</tr></thead><tbody>`;
+  for(const day of d.days){
+    html += `<tr><td class="day">${esc(day)}</td>`;
+    for(const p of d.periods){
+      const sl = (d.schedule[day]||{})[String(p.num)];
+      if(sl){
+        html += `<td class="slot filled"><div class="s-code">${esc(sl.section)}</div><div class="s-name">${esc(sl.subject_code||sl.subject_name)}</div>${sl.room?`<div class="s-room">${esc(sl.room)}</div>`:""}</td>`;
+      } else {
+        html += `<td class="slot"><span class="s-empty">Free</span></td>`;
+      }
+    }
+    html += `</tr>`;
+  }
+  html += `</tbody></table>`;
+  document.getElementById("staffGrid").innerHTML = html;
+};
+
+// Bulk Upload Handlers
+document.getElementById("pdfUploadBtn").onclick = () => document.getElementById("pdfFile").click();
+document.getElementById("pdfFile").onchange = async (e) => {
+  const f = e.target.files[0]; if(!f) return;
+  showMsg("bulkMsg", "Parsing timetable PDF and updating Staff Database...", "warn");
+  const fd = new FormData(); fd.append("file", f);
+  const res = await api("/api/timetable/import-pdf", {method:"POST", body:fd});
+  e.target.value = "";
+  if(!res) return;
+  const d = await res.json();
+  if(!res.ok){ showMsg("bulkMsg", d.error||"PDF import failed", "err"); return; }
+  showMsg("bulkMsg", `Imported ${d.count} section(s): ${(d.sections||[]).join(", ")}. Total Staff in DB: ${d.staff_total}.`, "ok");
+  await reloadAll(d.sections?.[0]);
+};
+
+document.getElementById("xlsUploadBtn").onclick = () => document.getElementById("xlsFile").click();
+document.getElementById("xlsFile").onchange = async (e) => {
+  const f = e.target.files[0]; if(!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  const res = await api("/api/timetable/import-excel", {method:"POST", body:fd});
+  e.target.value = "";
+  if(!res) return;
+  const d = await res.json();
+  if(!res.ok){ showMsg("bulkMsg", d.error||"Excel import failed", "err"); return; }
+  showMsg("bulkMsg", `Imported ${d.slots} slot(s) across ${(d.sections||[]).length} section(s).`, "ok");
+  await reloadAll(d.sections?.[0]);
+};
+
+document.getElementById("xlsTplBtn").onclick = () => { window.location.href = "/api/timetable/template"; };
+document.getElementById("exportSecBtn").onclick = () => { window.location.href = `/api/timetable/export?section=${encodeURIComponent(document.getElementById("secSelect").value)}`; };
+document.getElementById("exportStaffBtn").onclick = () => {
+  const sid = document.getElementById("staffSelect").value;
+  if(!sid){ alert("Select a staff member first"); return; }
+  window.location.href = `/api/timetable/export?staff_id=${encodeURIComponent(sid)}`;
+};
+
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>Academic &amp; Attendance Alerts — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --warn:#9A6700; --warn-bg:#FFF6E5;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+  header h1{font-size:17px;margin:0;font-weight:600;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:1240px;margin:0 auto;padding:22px 18px 60px;}
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:20px 22px;margin-bottom:18px;}
+  .card h2{margin:0 0 14px;font-size:15px;color:var(--navy);font-weight:700;}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;}
+  .field{display:flex;flex-direction:column;gap:5px;min-width:140px;flex:1;}
+  .field label{font-size:12px;color:var(--grey);font-weight:600;}
+  select,input[type=date],input[type=number]{padding:9px 10px;border:1px solid var(--border);border-radius:6px;font-size:13.5px;background:#fff;width:100%;}
+  button{background:var(--navy);color:#fff;border:none;padding:9px 16px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button.sm{padding:5px 10px;font-size:12px;}
+  .stats{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px;}
+  .stat{flex:1;min-width:140px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px 16px;}
+  .stat .num{font-size:24px;font-weight:800;color:var(--navy);}
+  .stat.bad .num{color:var(--bad);}
+  .stat.warn .num{color:var(--warn);}
+  .stat .lbl{font-size:11.5px;color:var(--grey);font-weight:600;text-transform:uppercase;margin-top:2px;}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle;}
+  th{background:var(--grey-bg);color:var(--navy);font-weight:700;font-size:11.5px;text-transform:uppercase;}
+  .pill{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11.5px;font-weight:700;}
+  .pill.high{background:var(--bad-bg);color:var(--bad);}
+  .pill.med{background:var(--warn-bg);color:var(--warn);}
+  .tag{display:inline-block;background:#EEF0F6;color:var(--navy);padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;margin:1px 2px;}
+  .modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.5);display:none;align-items:center;justify-content:center;z-index:1000;padding:16px;}
+  .modal-bg.open{display:flex;}
+  .modal{background:#fff;border-radius:12px;max-width:720px;width:100%;max-height:92vh;overflow-y:auto;padding:28px 32px;box-shadow:0 18px 45px rgba(0,0,0,.22);}
+  .letter{line-height:1.65;font-size:14px;color:#111;}
+  .letter-hdr{text-align:center;border-bottom:2px solid var(--navy);padding-bottom:10px;margin-bottom:18px;}
+  .letter-hdr h2{margin:0;font-size:18px;color:var(--navy);}
+  .letter-hdr p{margin:3px 0 0;font-size:12.5px;color:var(--grey);}
+  @media print{
+    body *{visibility:hidden;}
+    #noticeModal, #noticeModal *{visibility:visible;}
+    #noticeModal{position:absolute;inset:0;background:#fff;padding:0;display:block!important;}
+    #noticeModal .modal{box-shadow:none;max-width:100%;padding:20px;}
+    .no-print{display:none!important;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Low-Attendance &amp; Academic Alerts</h1>
+    <div class="sub">Hindusthan Institute of Technology &mdash; Defaulters &amp; Parent Intimation Center</div>
+  </div>
+  <a class="back" href="/app">&larr; Back to Dashboard</a>
+</header>
+
+<main>
+  <div class="card">
+    <h2>Scan Criteria</h2>
+    <div class="row">
+      <div class="field"><label>Section</label><select id="fSec"><option value="ALL">All Sections</option></select></div>
+      <div class="field"><label>From Date</label><input type="date" id="fFrom"></div>
+      <div class="field"><label>To Date</label><input type="date" id="fTo"></div>
+      <div class="field"><label>Min Attendance %</label><input type="number" id="fThr" value="75" min="1" max="100"></div>
+      <div class="field"><label>CA Exam Check</label><select id="fExam"><option value="ALL">All CA Exams</option></select></div>
+      <button id="scanBtn">Scan Alerts</button>
+      <button class="secondary" id="exportBtn">Export Excel</button>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="num" id="stFlagged">0</div><div class="lbl">Total Flagged</div></div>
+    <div class="stat bad"><div class="num" id="stHigh">0</div><div class="lbl">High Risk</div></div>
+    <div class="stat warn"><div class="num" id="stLowAtt">0</div><div class="lbl">Low Attendance</div></div>
+    <div class="stat bad"><div class="num" id="stArrear">0</div><div class="lbl">CA Arrears</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Flagged Students</h2>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Register No</th><th>Name</th><th>Section</th><th>Att %</th>
+            <th>Risk</th><th>Reasons</th><th>Failed CA Subjects</th><th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="alertBody"><tr><td colspan="8" style="text-align:center;color:var(--grey);padding:24px;">Click "Scan Alerts" to analyze attendance &amp; CA marks.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<div class="modal-bg" id="noticeModal">
+  <div class="modal">
+    <div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px;">
+      <button onclick="window.print()">Print Notice</button>
+      <button class="secondary" onclick="document.getElementById('noticeModal').classList.remove('open')">Close</button>
+    </div>
+    <div id="letterContent" class="letter"></div>
+  </div>
+</div>
+
+<script>
+let cfg = {college_name:"Hindusthan Institute of Technology", department_name:"", exams:["CA1","CA2","CA3","Model"]};
+let lastAlerts = [];
+function esc(s){return String(s||"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
+function tod(){return new Date().toISOString().slice(0,10);}
+function monthStart(){const d=new Date();d.setDate(1);return d.toISOString().slice(0,10);}
+async function api(url){
+  const r = await fetch(url);
+  if(r.status === 401){ window.location.href = "/login"; return null; }
+  return r;
+}
+
+async function init(){
+  const me = await api("/api/auth/me");
+  if(!me) return;
+  document.getElementById("fFrom").value = monthStart();
+  document.getElementById("fTo").value = tod();
+  const [cRes, sRes] = await Promise.all([api("/api/config"), api("/api/sections")]);
+  if(cRes){
+    cfg = await cRes.json();
+    document.getElementById("fExam").innerHTML = `<option value="ALL">All CA Exams</option><option value="">None (Attendance Only)</option>` +
+      (cfg.exams||[]).map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join("");
+  }
+  if(sRes){
+    const secs = await sRes.json();
+    document.getElementById("fSec").innerHTML = `<option value="ALL">All Sections</option>` +
+      secs.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join("");
+  }
+  await runScan();
+}
+
+async function runScan(){
+  const sec = document.getElementById("fSec").value;
+  const from = document.getElementById("fFrom").value;
+  const to = document.getElementById("fTo").value;
+  const thr = document.getElementById("fThr").value || 75;
+  const exam = document.getElementById("fExam").value;
+  const res = await api(`/api/alerts/summary?section=${encodeURIComponent(sec)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&att_threshold=${encodeURIComponent(thr)}&exam=${encodeURIComponent(exam)}`);
+  if(!res) return;
+  const d = await res.json();
+  lastAlerts = d.alerts || [];
+  document.getElementById("stFlagged").textContent = lastAlerts.length;
+  document.getElementById("stHigh").textContent = d.high_risk || 0;
+  document.getElementById("stLowAtt").textContent = lastAlerts.filter(a=>a.att_pct!=null && a.att_pct < Number(thr)).length;
+  document.getElementById("stArrear").textContent = lastAlerts.filter(a=>(a.failed_subjects||[]).length>0).length;
+
+  const tb = document.getElementById("alertBody");
+  if(!lastAlerts.length){
+    tb.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--good);padding:24px;font-weight:600;">No students flagged for the selected criteria.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = lastAlerts.map((a, idx)=>{
+    const fails = (a.failed_subjects||[]).map(f=>`<span class="tag">${esc(f.exam)}: ${esc(f.code||f.name)} (${f.total})</span>`).join("") || "—";
+    const rsn = (a.reasons||[]).map(r=>`<span class="tag">${esc(r)}</span>`).join("");
+    return `<tr>
+      <td><strong>${esc(a.id)}</strong></td>
+      <td>${esc(a.name)}</td>
+      <td>${esc(a.section)}</td>
+      <td><strong>${a.att_pct!=null ? a.att_pct+"%" : "—"}</strong></td>
+      <td><span class="pill ${a.risk==="High"?"high":"med"}">${esc(a.risk)}</span></td>
+      <td>${rsn}</td>
+      <td>${fails}</td>
+      <td><button class="secondary sm" onclick="openNotice(${idx})">Parent Notice</button></td>
+    </tr>`;
+  }).join("");
+}
+
+function openNotice(idx){
+  const a = lastAlerts[idx];
+  if(!a) return;
+  const from = document.getElementById("fFrom").value;
+  const to = document.getElementById("fTo").value;
+  const thr = document.getElementById("fThr").value || 75;
+  const failsHtml = (a.failed_subjects||[]).length
+    ? `<ul>` + a.failed_subjects.map(f=>`<li><strong>${esc(f.exam)}</strong> &mdash; ${esc(f.code)} ${esc(f.name)}: Scored <strong>${f.total}/100</strong></li>`).join("") + `</ul>`
+    : "";
+  document.getElementById("letterContent").innerHTML = `
+    <div class="letter-hdr">
+      <h2>${esc(cfg.college_name || "Hindusthan Institute of Technology")}</h2>
+      <p>${esc(cfg.department_name || "")} &bull; AY ${esc(cfg.academic_year||"")} (${esc(cfg.semester||"")} SEM)</p>
+    </div>
+    <p style="text-align:right;">Date: <strong>${tod()}</strong></p>
+    <h3 style="text-align:center;text-decoration:underline;color:#16213E;">PARENT INTIMATION NOTICE</h3>
+    <p>Dear Parent / Guardian,</p>
+    <p>This is to bring to your kind attention the academic and attendance standing of your ward <strong>${esc(a.name)}</strong> (Register No: <strong>${esc(a.id)}</strong>, Section: <strong>${esc(a.section)}</strong>):</p>
+    <ul>
+      ${a.att_pct!=null ? `<li><strong>Attendance (${from} to ${to}):</strong> ${a.att_pct}% (Minimum required: ${thr}%). FN: ${a.fn_pct??"—"}%, AN: ${a.an_pct??"—"}%.</li>` : ""}
+      ${(a.failed_subjects||[]).length ? `<li><strong>Internal Assessment (CA) Performance:</strong> Below pass mark in ${a.failed_subjects.length} subject(s):${failsHtml}</li>` : ""}
+    </ul>
+    <p>You are requested to advise your ward to attend classes regularly and improve their academic performance, and meet the Class Advisor / HOD at the earliest.</p>
+    <div style="display:flex;justify-content:space-between;margin-top:46px;font-weight:600;">
+      <span>Class Advisor</span>
+      <span>Head of Department</span>
+    </div>
+  `;
+  document.getElementById("noticeModal").classList.add("open");
+}
+
+document.getElementById("scanBtn").onclick = runScan;
+document.getElementById("exportBtn").onclick = () => {
+  const sec = document.getElementById("fSec").value;
+  const from = document.getElementById("fFrom").value;
+  const to = document.getElementById("fTo").value;
+  const thr = document.getElementById("fThr").value || 75;
+  const exam = document.getElementById("fExam").value;
+  window.location.href = `/api/alerts/export?section=${encodeURIComponent(sec)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&att_threshold=${encodeURIComponent(thr)}&exam=${encodeURIComponent(exam)}`;
+};
+
+init();
+</script>
+</body>
+</html>

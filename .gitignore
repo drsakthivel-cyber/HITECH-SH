@@ -1,5 +1,7 @@
 __pycache__/
 *.pyc
+.venv/
+local_data.db
 android-app/.gradle/
 android-app/app/build/
 android-app/build/

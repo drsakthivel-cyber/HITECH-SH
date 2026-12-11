@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>HR — S&amp;H Faculty Recruitment — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --warn:#9A6700; --warn-bg:#FFF6E5; --info:#1D4ED8; --info-bg:#EFF6FF;
+    --purple:#6D28D9; --purple-bg:#F5F3FF;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:15px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;}
+  header h1{font-size:17px;margin:0;font-weight:600;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  .hdr-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:1320px;margin:0 auto;padding:20px 18px 64px;}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-bottom:18px;}
+  .stat{background:#fff;border:1px solid var(--border);border-radius:10px;padding:13px 15px;cursor:pointer;transition:border-color .15s,transform .1s;}
+  .stat:hover{border-color:var(--navy);transform:translateY(-1px);}
+  .stat .num{font-size:23px;font-weight:800;color:var(--navy);}
+  .stat.good .num{color:var(--good);}
+  .stat.info .num{color:var(--info);}
+  .stat.purple .num{color:var(--purple);}
+  .stat.warn .num{color:var(--warn);}
+  .stat .lbl{font-size:11px;color:var(--grey);font-weight:700;text-transform:uppercase;letter-spacing:.3px;margin-top:2px;}
+
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:18px;}
+  .tabs{display:flex;gap:8px;margin-bottom:14px;border-bottom:1px solid var(--border);padding-bottom:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;}
+  .tab-btns{display:flex;gap:8px;flex-wrap:wrap;}
+  .tab-btn{background:#fff;color:var(--navy);border:1px solid var(--border);padding:7px 14px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer;}
+  .tab-btn.active{background:var(--navy);color:#fff;border-color:var(--navy);}
+
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;}
+  .field{display:flex;flex-direction:column;gap:4px;min-width:150px;flex:1;}
+  .field label{font-size:11.5px;color:var(--grey);font-weight:600;}
+  select,input[type=text],input[type=email],input[type=url],input[type=date],input[type=time],input[type=number],textarea{
+    padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff;width:100%;font-family:inherit;
+  }
+  textarea{resize:vertical;min-height:66px;}
+
+  button{background:var(--navy);color:#fff;border:none;padding:8px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button.secondary:hover{background:#EEF0F6;}
+  button.good{background:var(--good);color:#fff;}
+  button.good:hover{filter:brightness(1.08);}
+  button.danger{background:#fff;color:var(--bad);border:1px solid var(--bad);}
+  button.danger:hover{background:var(--bad-bg);}
+  button.sm{padding:5px 10px;font-size:12px;}
+
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;}
+  th{background:var(--grey-bg);color:var(--navy);font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;}
+  tr:hover td{background:#FAFAF7;}
+
+  .pill{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:700;white-space:nowrap;}
+  .st-Applied{background:var(--grey-bg);color:#4B5563;}
+  .st-Shortlisted{background:var(--info-bg);color:var(--info);}
+  .st-InterviewDemoScheduled{background:var(--warn-bg);color:var(--warn);}
+  .st-Selected,.st-OfferIssued{background:var(--purple-bg);color:var(--purple);}
+  .st-Joined{background:var(--good-bg);color:var(--good);}
+  .st-Rejected,.st-Withdrawn{background:var(--bad-bg);color:var(--bad);}
+  .st-OnHold{background:#F3F4F6;color:#6B7280;}
+  .st-Open{background:var(--good-bg);color:var(--good);}
+  .st-Filled{background:var(--info-bg);color:var(--info);}
+
+  .disc-tag{display:inline-block;background:#EEF0F6;color:var(--navy);padding:2px 8px;border-radius:4px;font-size:11.5px;font-weight:700;}
+  .msg{padding:9px 13px;border-radius:7px;font-size:13px;margin:10px 0;}
+  .msg.ok{background:var(--good-bg);color:var(--good);}
+  .msg.err{background:var(--bad-bg);color:var(--bad);}
+
+  .modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.52);display:none;align-items:center;justify-content:center;z-index:1000;padding:16px;}
+  .modal-bg.open{display:flex;}
+  .modal{background:#fff;border-radius:12px;max-width:820px;width:100%;max-height:92vh;overflow-y:auto;padding:22px 24px;box-shadow:0 18px 45px rgba(0,0,0,.22);}
+  .modal h2{margin:0 0 14px;font-size:16px;color:var(--navy);display:flex;justify-content:space-between;align-items:center;gap:10px;}
+
+  .section-box{border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-top:12px;background:#FCFCFA;}
+  .section-box h3{margin:0 0 10px;font-size:12.5px;color:var(--navy);text-transform:uppercase;letter-spacing:.3px;}
+  .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;}
+  .grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;}
+  .att-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#fff;margin-bottom:6px;font-size:12.5px;}
+  .hist-item{border-left:3px solid var(--navy);padding:6px 10px;margin-bottom:8px;background:#fff;border-radius:0 6px 6px 0;font-size:12.5px;}
+  .hist-item .meta{font-size:11px;color:var(--grey);margin-bottom:2px;}
+  .empty{text-align:center;padding:34px;color:var(--grey);font-size:13.5px;}
+
+  #printArea{display:none;}
+  @media print{
+    body{background:#fff;color:#000;}
+    header, main, .modal-bg{display:none !important;}
+    #printArea{display:block !important;padding:14px 22px;font-family:"Times New Roman",serif;font-size:13px;line-height:1.45;}
+    #printArea .hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:14px;}
+    #printArea .hdr h2{margin:0;font-size:17px;}
+    #printArea .hdr h3{margin:2px 0;font-size:13.5px;font-weight:normal;}
+    #printArea table{width:100%;border-collapse:collapse;margin:10px 0;}
+    #printArea th,#printArea td{border:1px solid #000;padding:6px 8px;text-align:left;}
+    #printArea th{background:#f0f0f0;}
+    #printArea .signs{display:flex;justify-content:space-between;margin-top:52px;font-weight:bold;font-size:12.5px;}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>HR — S&amp;H Faculty Recruitment</h1>
+    <div class="sub">Hindusthan Institute of Technology, Valley Campus, Othakkalmandapam Post, Coimbatore – 641032 &bull; Hindusthan Educational &amp; Charitable Trust</div>
+  </div>
+  <div class="hdr-actions">
+    <button class="secondary sm" id="exportBtn">Export Excel</button>
+    <a class="back" href="/app">&larr; Dashboard</a>
+  </div>
+</header>
+
+<main>
+  <div class="stats">
+    <div class="stat" onclick="filterStage('ALL')"><div class="num" id="stVac">0</div><div class="lbl">Open Posts</div></div>
+    <div class="stat" onclick="filterStage('ALL')"><div class="num" id="stCands">0</div><div class="lbl">Total Applicants</div></div>
+    <div class="stat info" onclick="filterStage('Shortlisted')"><div class="num" id="stShort">0</div><div class="lbl">Shortlisted</div></div>
+    <div class="stat warn" onclick="filterStage('Interview / Demo Scheduled')"><div class="num" id="stInt">0</div><div class="lbl">Interviews</div></div>
+    <div class="stat purple" onclick="filterStage('Selected')"><div class="num" id="stSel">0</div><div class="lbl">Selected / Offer</div></div>
+    <div class="stat good" onclick="filterStage('Joined')"><div class="num" id="stJoin">0</div><div class="lbl">Joined</div></div>
+  </div>
+
+  <div class="card">
+    <div class="tabs">
+      <div class="tab-btns">
+        <button class="tab-btn active" id="tabCandBtn" onclick="switchTab('cand')">Candidate Pipeline</button>
+        <button class="tab-btn" id="tabVacBtn" onclick="switchTab('vac')">S&amp;H Vacancies</button>
+        <button class="tab-btn" id="tabSumBtn" onclick="switchTab('sum')">Discipline Summary</button>
+      </div>
+      <div class="row">
+        <button class="sm" id="addCandBtn">+ Add Candidate</button>
+        <button class="secondary sm" id="addVacBtn" style="display:none;">+ Add Vacancy</button>
+      </div>
+    </div>
+
+    <div id="pageMsg"></div>
+
+    <!-- TAB 1: CANDIDATE PIPELINE -->
+    <div id="tabCand">
+      <div class="row" style="margin-bottom:12px;">
+        <div class="field" style="flex:1.4;min-width:200px;">
+          <label>Search Name / Qualification / Phone</label>
+          <input type="text" id="qInput" placeholder="e.g. Ph.D, NET, Coimbatore...">
+        </div>
+        <div class="field">
+          <label>S&amp;H Discipline</label>
+          <select id="discFilter"><option value="ALL">All Disciplines</option></select>
+        </div>
+        <div class="field">
+          <label>Stage</label>
+          <select id="stageFilter"><option value="ALL">All Stages</option></select>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Candidate</th>
+              <th>Discipline</th>
+              <th>Designation &amp; Qualification</th>
+              <th>Exp / Pubs</th>
+              <th>Contact</th>
+              <th>Stage</th>
+              <th>Interview</th>
+              <th>Score</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="candTbody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="emptyCand" style="display:none;">No candidates added yet. Click <strong>+ Add Candidate</strong> to start tracking applicants.</div>
+    </div>
+
+    <!-- TAB 2: VACANCIES -->
+    <div id="tabVac" style="display:none;">
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Academic Year</th>
+              <th>Discipline</th>
+              <th>Designation</th>
+              <th>Posts</th>
+              <th>Qualification Required</th>
+              <th>Target Date</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="vacTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 3: DISCIPLINE SUMMARY -->
+    <div id="tabSum" style="display:none;">
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>S&amp;H Discipline</th>
+              <th>Open Posts</th>
+              <th>Total Applicants</th>
+              <th>Shortlisted</th>
+              <th>Interview Scheduled</th>
+              <th>Selected / Offer Issued</th>
+              <th>Joined</th>
+            </tr>
+          </thead>
+          <tbody id="sumTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- CANDIDATE MODAL -->
+<div class="modal-bg" id="candModal">
+  <div class="modal">
+    <h2>
+      <span id="cmTitle">Add Candidate</span>
+      <button class="secondary sm" onclick="closeModal('candModal')">Close</button>
+    </h2>
+    <div id="cmMsg"></div>
+
+    <div class="section-box">
+      <h3>Applicant Details</h3>
+      <div class="grid3">
+        <div class="field"><label>Full Name *</label><input type="text" id="cName"></div>
+        <div class="field"><label>Discipline *</label><select id="cDisc"></select></div>
+        <div class="field"><label>Applied Designation</label><select id="cDesig"></select></div>
+        <div class="field"><label>Highest Qualification</label><input type="text" id="cQual" placeholder="e.g. M.Sc., Ph.D."></div>
+        <div class="field"><label>NET / SET / Ph.D. Status</label><input type="text" id="cNet" placeholder="e.g. NET Qualified / Ph.D. Awarded"></div>
+        <div class="field"><label>Specialization</label><input type="text" id="cSpec" placeholder="e.g. Applied Mathematics"></div>
+        <div class="field"><label>Experience (Years)</label><input type="text" id="cExp" placeholder="e.g. 5 Years"></div>
+        <div class="field"><label>Publications / Patents</label><input type="text" id="cPub" placeholder="e.g. 6 Scopus, 1 Patent"></div>
+        <div class="field"><label>Current Institution</label><input type="text" id="cOrg"></div>
+        <div class="field"><label>Phone</label><input type="text" id="cPhone"></div>
+        <div class="field"><label>Email</label><input type="email" id="cEmail"></div>
+        <div class="field"><label>City / Location</label><input type="text" id="cCity"></div>
+        <div class="field"><label>Expected Salary</label><input type="text" id="cExpPay" placeholder="e.g. As per norms / 45k"></div>
+        <div class="field"><label>Notice Period</label><input type="text" id="cNotice" placeholder="e.g. Immediate / 1 Month"></div>
+        <div class="field"><label>Linked Vacancy</label><select id="cVac"></select></div>
+      </div>
+      <div class="field" style="margin-top:8px;">
+        <label>External Resume / Profile Link (Optional)</label>
+        <input type="url" id="cLink" placeholder="https://drive.google.com/...">
+      </div>
+    </div>
+
+    <div class="section-box">
+      <h3>Stage, Interview Schedule &amp; Evaluation Scorecard</h3>
+      <div class="grid3">
+        <div class="field"><label>Recruitment Stage</label><select id="cStage"></select></div>
+        <div class="field"><label>Interview / Demo Date</label><input type="date" id="cIntDate"></div>
+        <div class="field"><label>Interview Time</label><input type="time" id="cIntTime"></div>
+        <div class="field"><label>Mode / Venue</label><input type="text" id="cIntMode" placeholder="In-Person (Valley Campus)"></div>
+        <div class="field" style="grid-column:span 2;"><label>Interview Panel Members</label><input type="text" id="cPanel" placeholder="e.g. HoD/S&H, Subject Expert, Principal"></div>
+      </div>
+
+      <div class="grid4" style="margin-top:10px;">
+        <div class="field"><label>Subject Knowledge (/10)</label><input type="number" id="sSub" min="0" max="10" step="0.5" oninput="calcScore()"></div>
+        <div class="field"><label>Demo Lecture (/10)</label><input type="number" id="sDem" min="0" max="10" step="0.5" oninput="calcScore()"></div>
+        <div class="field"><label>Research / Pubs (/10)</label><input type="number" id="sRes" min="0" max="10" step="0.5" oninput="calcScore()"></div>
+        <div class="field"><label>Attitude &amp; Fit (/10)</label><input type="number" id="sAtt" min="0" max="10" step="0.5" oninput="calcScore()"></div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="field" style="max-width:140px;"><label>Total Score</label><input type="text" id="sTotal" readonly style="background:var(--grey-bg);font-weight:700;"></div>
+        <div class="field"><label>Panel Recommendation</label><select id="cRec"></select></div>
+        <div class="field"><label>Offered Pay (if Selected)</label><input type="text" id="cOffPay" placeholder="e.g. ₹40,000 / AICTE Scale"></div>
+        <div class="field"><label>Joining Date</label><input type="date" id="cJoinDate"></div>
+      </div>
+      <div class="field" style="margin-top:8px;">
+        <label>Remarks / Panel Notes</label>
+        <textarea id="cRemarks"></textarea>
+      </div>
+    </div>
+
+    <div class="section-box" id="cDocsBox" style="display:none;">
+      <h3>Uploaded Resume / Certificates (Max 15 MB)</h3>
+      <div id="cFilesList"></div>
+      <div class="row" style="margin-top:8px;">
+        <div class="field" style="max-width:190px;">
+          <select id="cDocType">
+            <option>Resume / CV</option>
+            <option>Degree / Ph.D. Certificate</option>
+            <option>NET / SET Certificate</option>
+            <option>Experience Certificate</option>
+            <option>Offer / Appointment Letter</option>
+          </select>
+        </div>
+        <div class="field"><input type="file" id="cFileInput"></div>
+        <button type="button" class="secondary sm" id="cUploadBtn">Upload</button>
+      </div>
+    </div>
+
+    <div class="section-box" id="cHistBox" style="display:none;">
+      <h3>Activity &amp; Stage History</h3>
+      <div id="cHistList"></div>
+    </div>
+
+    <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="danger sm" id="cDelBtn" style="display:none;">Delete</button>
+        <button type="button" class="secondary sm" id="cPrintEvalBtn" style="display:none;" onclick="printEvalSheet()">Print Evaluation Sheet</button>
+        <button type="button" class="secondary sm" id="cPrintOfferBtn" style="display:none;" onclick="printOfferNote()">Print Selection Note</button>
+        <button type="button" class="good sm" id="cOnboardBtn" style="display:none;" onclick="onboardCandidate()">Onboard to Staff DB</button>
+      </div>
+      <button type="button" id="cSaveBtn">Save Candidate</button>
+    </div>
+  </div>
+</div>
+
+<!-- VACANCY MODAL -->
+<div class="modal-bg" id="vacModal">
+  <div class="modal" style="max-width:560px;">
+    <h2>
+      <span id="vmTitle">Add S&amp;H Vacancy</span>
+      <button class="secondary sm" onclick="closeModal('vacModal')">Close</button>
+    </h2>
+    <div id="vmMsg"></div>
+    <div class="grid3">
+      <div class="field"><label>Discipline</label><select id="vDisc"></select></div>
+      <div class="field"><label>Designation</label><select id="vDesig"></select></div>
+      <div class="field"><label>No. of Posts</label><input type="number" id="vPosts" min="1" value="1"></div>
+      <div class="field"><label>Academic Year</label><input type="text" id="vYear" value="2026-2027"></div>
+      <div class="field"><label>Target Date</label><input type="date" id="vTarget"></div>
+      <div class="field"><label>Status</label>
+        <select id="vStatus"><option>Open</option><option>On Hold</option><option>Filled</option></select>
+      </div>
+    </div>
+    <div class="field" style="margin-top:10px;"><label>Qualification Required</label><input type="text" id="vQual"></div>
+    <div class="field" style="margin-top:10px;"><label>Specialization / Notes</label><input type="text" id="vSpec"></div>
+    <div style="margin-top:16px;display:flex;justify-content:space-between;">
+      <button type="button" class="danger" id="vDelBtn" style="display:none;">Delete Vacancy</button>
+      <button type="button" id="vSaveBtn" style="margin-left:auto;">Save Vacancy</button>
+    </div>
+  </div>
+</div>
+
+<!-- PRINTABLE OFFICIAL FORM -->
+<div id="printArea"></div>
+
+<script>
+let ME = {role:'staff', name:'Staff'};
+let DATA = {institution:{}, disciplines:[], designations:[], stages:[], recommendations:[], vacancies:[], candidates:[]};
+let EDIT_CID = null;
+let EDIT_VID = null;
+
+const esc = s => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const stClass = st => 'st-' + String(st||'Applied').replace(/[^A-Za-z]/g,'');
+
+function showMsg(elId, txt, isErr=false){
+  const el = document.getElementById(elId);
+  if(!el) return;
+  el.innerHTML = txt ? `<div class="msg ${isErr?'err':'ok'}">${esc(txt)}</div>` : '';
+  if(txt) setTimeout(()=>{ if(el.innerHTML.includes(esc(txt))) el.innerHTML=''; }, 5000);
+}
+function openModal(id){ document.getElementById(id).classList.add('open'); }
+function closeModal(id){ document.getElementById(id).classList.remove('open'); }
+
+async function api(url, opts={}){
+  const res = await fetch(url, opts);
+  const d = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+  return d;
+}
+
+async function init(){
+  try{ ME = await api('/api/auth/me'); }catch(e){ location.href='/login'; return; }
+  if(ME.role === 'admin') document.getElementById('addVacBtn').style.display = 'inline-block';
+  await loadData();
+}
+
+async function loadData(){
+  DATA = await api('/api/hr/data');
+  const fillSel = (id, arr, firstOpt=null) => {
+    const el = document.getElementById(id);
+    const prev = el.value;
+    el.innerHTML = (firstOpt ? `<option value="${esc(firstOpt[0])}">${esc(firstOpt[1])}</option>` : '') +
+      arr.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+    if(prev && [...el.options].some(o=>o.value===prev)) el.value = prev;
+  };
+  fillSel('discFilter', DATA.disciplines, ['ALL','All S&H Disciplines']);
+  fillSel('stageFilter', DATA.stages, ['ALL','All Stages']);
+  fillSel('cDisc', DATA.disciplines);
+  fillSel('cDesig', DATA.designations);
+  fillSel('cStage', DATA.stages);
+  fillSel('cRec', DATA.recommendations);
+  fillSel('vDisc', DATA.disciplines);
+  fillSel('vDesig', DATA.designations);
+
+  document.getElementById('cVac').innerHTML = '<option value="">-- Optional --</option>' +
+    DATA.vacancies.map(v=>`<option value="${esc(v.id)}">${esc(v.id)} — ${esc(v.discipline)} (${esc(v.designation)})</option>`).join('');
+
+  renderAll();
+}
+
+function renderAll(){
+  renderStats();
+  renderCandidates();
+  renderVacancies();
+  renderSummary();
+}
+
+function renderStats(){
+  const vacOpen = DATA.vacancies.filter(v=>v.status==='Open').reduce((s,v)=>s+Number(v.posts||0), 0);
+  const c = DATA.candidates;
+  document.getElementById('stVac').textContent = vacOpen;
+  document.getElementById('stCands').textContent = c.length;
+  document.getElementById('stShort').textContent = c.filter(x=>x.stage==='Shortlisted').length;
+  document.getElementById('stInt').textContent = c.filter(x=>x.stage==='Interview / Demo Scheduled').length;
+  document.getElementById('stSel').textContent = c.filter(x=>x.stage==='Selected'||x.stage==='Offer Issued').length;
+  document.getElementById('stJoin').textContent = c.filter(x=>x.stage==='Joined').length;
+}
+
+function filterStage(st){
+  switchTab('cand');
+  document.getElementById('stageFilter').value = st;
+  renderCandidates();
+}
+
+function switchTab(t){
+  document.getElementById('tabCand').style.display = t==='cand'?'block':'none';
+  document.getElementById('tabVac').style.display = t==='vac'?'block':'none';
+  document.getElementById('tabSum').style.display = t==='sum'?'block':'none';
+  document.getElementById('tabCandBtn').classList.toggle('active', t==='cand');
+  document.getElementById('tabVacBtn').classList.toggle('active', t==='vac');
+  document.getElementById('tabSumBtn').classList.toggle('active', t==='sum');
+}
+
+function renderCandidates(){
+  const q = document.getElementById('qInput').value.trim().toLowerCase();
+  const disc = document.getElementById('discFilter').value;
+  const st = document.getElementById('stageFilter').value;
+  const rows = DATA.candidates.filter(c => {
+    if(disc !== 'ALL' && c.discipline !== disc) return false;
+    if(st !== 'ALL' && c.stage !== st) return false;
+    if(q){
+      const hay = `${c.name} ${c.discipline} ${c.qualification} ${c.net_set_phd} ${c.phone} ${c.email} ${c.specialization}`.toLowerCase();
+      if(!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const tbody = document.getElementById('candTbody');
+  const empty = document.getElementById('emptyCand');
+  if(!rows.length){ tbody.innerHTML=''; empty.style.display='block'; return; }
+  empty.style.display='none';
+
+  tbody.innerHTML = rows.map(c => {
+    const sc = (c.scores && c.scores.total) ? `${c.scores.total} / 40` : '—';
+    const att = (c.files||[]).length + (c.resume_link?1:0);
+    return `<tr>
+      <td><strong>${esc(c.name)}</strong><div style="font-size:11px;color:var(--grey);">${esc(c.id)} ${c.onboarded?'&bull; <span style="color:var(--good);font-weight:700;">Onboarded</span>':''}</div></td>
+      <td><span class="disc-tag">${esc(c.discipline)}</span></td>
+      <td><strong>${esc(c.designation)}</strong><div style="font-size:11.5px;color:var(--grey);">${esc(c.qualification)} ${c.net_set_phd?'('+esc(c.net_set_phd)+')':''}</div></td>
+      <td style="font-size:12px;">${esc(c.experience_years||'—')}<div style="color:var(--grey);font-size:11px;">${esc(c.publications||'')}</div></td>
+      <td style="font-size:12px;">${esc(c.phone||'—')}<div style="color:var(--grey);font-size:11px;">${esc(c.email||'')}</div></td>
+      <td><span class="pill ${stClass(c.stage)}">${esc(c.stage)}</span></td>
+      <td style="font-size:12px;">${c.interview_date ? `${esc(c.interview_date)}<br><span style="color:var(--grey);">${esc(c.interview_time||'')}</span>` : '—'}</td>
+      <td><strong>${sc}</strong><div style="font-size:11px;color:var(--grey);">${att?att+' doc(s)':''}</div></td>
+      <td><button class="sm" onclick="openCandModal('${esc(c.id)}')">Evaluate / Edit</button></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderVacancies(){
+  document.getElementById('vacTbody').innerHTML = DATA.vacancies.map(v => `
+    <tr>
+      <td><strong>${esc(v.id)}</strong></td>
+      <td>${esc(v.academic_year)}</td>
+      <td><span class="disc-tag">${esc(v.discipline)}</span></td>
+      <td>${esc(v.designation)}</td>
+      <td><strong>${esc(v.posts)}</strong></td>
+      <td style="font-size:12px;">${esc(v.qualification_req||'—')}</td>
+      <td>${esc(v.target_date||'—')}</td>
+      <td><span class="pill ${stClass(v.status)}">${esc(v.status)}</span></td>
+      <td>${ME.role==='admin'?`<button class="secondary sm" onclick="openVacModal('${esc(v.id)}')">Edit</button>`:'—'}</td>
+    </tr>
+  `).join('');
+}
+
+function renderSummary(){
+  document.getElementById('sumTbody').innerHTML = DATA.disciplines.map(disc => {
+    const openP = DATA.vacancies.filter(v=>v.discipline===disc && v.status==='Open').reduce((s,v)=>s+Number(v.posts||0),0);
+    const cands = DATA.candidates.filter(c=>c.discipline===disc);
+    return `<tr>
+      <td><span class="disc-tag">${esc(disc)}</span></td>
+      <td><strong>${openP}</strong></td>
+      <td>${cands.length}</td>
+      <td>${cands.filter(c=>c.stage==='Shortlisted').length}</td>
+      <td>${cands.filter(c=>c.stage==='Interview / Demo Scheduled').length}</td>
+      <td>${cands.filter(c=>c.stage==='Selected'||c.stage==='Offer Issued').length}</td>
+      <td><strong>${cands.filter(c=>c.stage==='Joined').length}</strong></td>
+    </tr>`;
+  }).join('');
+}
+
+/* ── CANDIDATE MODAL ──────────────────────────────────────────────────────── */
+function calcScore(){
+  const n = id => parseFloat(document.getElementById(id).value||0) || 0;
+  document.getElementById('sTotal').value = (n('sSub')+n('sDem')+n('sRes')+n('sAtt')).toFixed(1) + ' / 40';
+}
+
+function openCandModal(cid=null){
+  EDIT_CID = cid;
+  showMsg('cmMsg','');
+  const set = (id,val) => document.getElementById(id).value = val || '';
+  if(cid){
+    const c = DATA.candidates.find(x=>x.id===cid);
+    if(!c) return;
+    document.getElementById('cmTitle').textContent = `${c.name} (${c.id})`;
+    set('cName', c.name); set('cDisc', c.discipline); set('cDesig', c.designation);
+    set('cQual', c.qualification); set('cNet', c.net_set_phd); set('cSpec', c.specialization);
+    set('cExp', c.experience_years); set('cPub', c.publications); set('cOrg', c.current_org);
+    set('cPhone', c.phone); set('cEmail', c.email); set('cCity', c.city);
+    set('cExpPay', c.expected_pay); set('cNotice', c.notice_period); set('cVac', c.vacancy_id);
+    set('cLink', c.resume_link); set('cStage', c.stage);
+    set('cIntDate', c.interview_date); set('cIntTime', c.interview_time);
+    set('cIntMode', c.interview_mode || 'In-Person (Valley Campus)');
+    set('cPanel', c.panel_members); set('cRec', c.recommendation);
+    set('cOffPay', c.offered_pay); set('cJoinDate', c.joining_date); set('cRemarks', c.remarks);
+    const sc = c.scores || {};
+    set('sSub', sc.subject||0); set('sDem', sc.demo||0); set('sRes', sc.research||0); set('sAtt', sc.attitude||0);
+    calcScore();
+
+    document.getElementById('cDocsBox').style.display = 'block';
+    document.getElementById('cHistBox').style.display = 'block';
+    document.getElementById('cPrintEvalBtn').style.display = 'inline-block';
+    document.getElementById('cPrintOfferBtn').style.display = 'inline-block';
+    document.getElementById('cDelBtn').style.display = ME.role==='admin' ? 'inline-block' : 'none';
+    document.getElementById('cOnboardBtn').style.display = (ME.role==='admin' && !c.onboarded) ? 'inline-block' : 'none';
+    renderCandDocsAndHist(c);
+  }else{
+    document.getElementById('cmTitle').textContent = 'Add Candidate';
+    ['cName','cQual','cNet','cSpec','cExp','cPub','cOrg','cPhone','cEmail','cCity','cExpPay','cNotice','cVac','cLink','cIntDate','cIntTime','cPanel','cOffPay','cJoinDate','cRemarks'].forEach(id=>set(id,''));
+    set('cIntMode','In-Person (Valley Campus)');
+    set('cStage','Applied'); set('cRec','');
+    set('sSub',0); set('sDem',0); set('sRes',0); set('sAtt',0); calcScore();
+    document.getElementById('cDocsBox').style.display = 'none';
+    document.getElementById('cHistBox').style.display = 'none';
+    document.getElementById('cPrintEvalBtn').style.display = 'none';
+    document.getElementById('cPrintOfferBtn').style.display = 'none';
+    document.getElementById('cDelBtn').style.display = 'none';
+    document.getElementById('cOnboardBtn').style.display = 'none';
+  }
+  openModal('candModal');
+}
+
+function renderCandDocsAndHist(c){
+  const files = c.files || [];
+  document.getElementById('cFilesList').innerHTML = files.length ? files.map(f=>`
+    <div class="att-item">
+      <div><strong>${esc(f.doc_type)}</strong>: ${esc(f.name)} <span style="color:var(--grey);">(${(f.size/1024).toFixed(1)} KB)</span></div>
+      <div style="display:flex;gap:6px;">
+        <a href="/api/hr/candidates/${esc(c.id)}/download/${esc(f.id)}" target="_blank"><button type="button" class="secondary sm">Download</button></a>
+        <button type="button" class="danger sm" onclick="delCandFile('${esc(c.id)}','${esc(f.id)}')">Remove</button>
+      </div>
+    </div>`).join('') : '<div style="font-size:12.5px;color:var(--grey);">No documents uploaded yet.</div>';
+
+  const hist = c.history || [];
+  document.getElementById('cHistList').innerHTML = hist.map(h=>`
+    <div class="hist-item">
+      <div class="meta">${esc(h.at)} &middot; <strong>${esc(h.by)}</strong> &middot; ${esc(h.action)}</div>
+      <div>${esc(h.note||'')}</div>
+    </div>`).join('');
+}
+
+document.getElementById('addCandBtn').onclick = () => openCandModal(null);
+
+document.getElementById('cSaveBtn').onclick = async () => {
+  const val = id => document.getElementById(id).value;
+  const payload = {
+    name: val('cName').trim(), discipline: val('cDisc'), designation: val('cDesig'),
+    qualification: val('cQual'), net_set_phd: val('cNet'), specialization: val('cSpec'),
+    experience_years: val('cExp'), publications: val('cPub'), current_org: val('cOrg'),
+    phone: val('cPhone'), email: val('cEmail'), city: val('cCity'),
+    expected_pay: val('cExpPay'), notice_period: val('cNotice'), vacancy_id: val('cVac'),
+    resume_link: val('cLink'), stage: val('cStage'),
+    interview_date: val('cIntDate'), interview_time: val('cIntTime'),
+    interview_mode: val('cIntMode'), panel_members: val('cPanel'),
+    recommendation: val('cRec'), offered_pay: val('cOffPay'), joining_date: val('cJoinDate'),
+    remarks: val('cRemarks'),
+    scores: {subject:val('sSub'), demo:val('sDem'), research:val('sRes'), attitude:val('sAtt')}
+  };
+  try{
+    if(EDIT_CID){
+      await api(`/api/hr/candidates/${EDIT_CID}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      showMsg('pageMsg','Candidate updated.');
+    }else{
+      const r = await api('/api/hr/candidates', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      EDIT_CID = r.candidate.id;
+      showMsg('pageMsg','Candidate added.');
+    }
+    closeModal('candModal');
+    await loadData();
+  }catch(e){ showMsg('cmMsg', e.message, true); }
+};
+
+document.getElementById('cUploadBtn').onclick = async () => {
+  const inp = document.getElementById('cFileInput');
+  if(!inp.files.length){ showMsg('cmMsg','Select a file first.', true); return; }
+  const fd = new FormData();
+  fd.append('file', inp.files[0]);
+  fd.append('doc_type', document.getElementById('cDocType').value);
+  try{
+    const res = await fetch(`/api/hr/candidates/${EDIT_CID}/upload`, {method:'POST', body:fd});
+    const d = await res.json();
+    if(!res.ok) throw new Error(d.error || 'Upload failed');
+    inp.value = '';
+    const idx = DATA.candidates.findIndex(x=>x.id===EDIT_CID);
+    if(idx>=0) DATA.candidates[idx] = d.candidate;
+    renderCandDocsAndHist(d.candidate);
+    renderCandidates();
+    showMsg('cmMsg','Document uploaded.');
+  }catch(e){ showMsg('cmMsg', e.message, true); }
+};
+
+async function delCandFile(cid, bid){
+  if(!confirm('Remove this document?')) return;
+  const d = await api(`/api/hr/candidates/${cid}/attachment/${bid}`, {method:'DELETE'});
+  const idx = DATA.candidates.findIndex(x=>x.id===cid);
+  if(idx>=0) DATA.candidates[idx] = d.candidate;
+  renderCandDocsAndHist(d.candidate);
+}
+
+document.getElementById('cDelBtn').onclick = async () => {
+  if(!EDIT_CID || !confirm('Delete this candidate and all uploaded documents?')) return;
+  await api(`/api/hr/candidates/${EDIT_CID}`, {method:'DELETE'});
+  closeModal('candModal');
+  showMsg('pageMsg','Candidate deleted.');
+  await loadData();
+};
+
+async function onboardCandidate(){
+  const c = DATA.candidates.find(x=>x.id===EDIT_CID);
+  if(!c) return;
+  const code = prompt(`Enter Staff Code for ${c.name} (e.g. SH101) to add to Staff Database:`, '');
+  if(!code || !code.trim()) return;
+  try{
+    await api(`/api/hr/candidates/${EDIT_CID}/onboard`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({staff_code: code.trim().toUpperCase(), joining_date: document.getElementById('cJoinDate').value})
+    });
+    closeModal('candModal');
+    showMsg('pageMsg', `${c.name} onboarded to Staff Database (S&H - ${c.discipline}).`);
+    await loadData();
+  }catch(e){ showMsg('cmMsg', e.message, true); }
+}
+
+/* ── PRINTABLE FORMS ──────────────────────────────────────────────────────── */
+function printHeader(title){
+  return `<div class="hdr">
+    <h2>HINDUSTHAN INSTITUTE OF TECHNOLOGY</h2>
+    <h3>Valley Campus, Othakkalmandapam Post, Coimbatore – 641032</h3>
+    <h3><em>(Managed by Hindusthan Educational &amp; Charitable Trust)</em></h3>
+    <h3 style="margin-top:6px;font-weight:bold;">DEPARTMENT OF SCIENCE AND HUMANITIES — ${esc(title)}</h3>
+  </div>`;
+}
+
+function printEvalSheet(){
+  const c = DATA.candidates.find(x=>x.id===EDIT_CID);
+  if(!c) return;
+  const sc = c.scores || {};
+  document.getElementById('printArea').innerHTML = `
+    ${printHeader('FACULTY INTERVIEW EVALUATION SHEET')}
+    <table>
+      <tr><th>Candidate ID</th><td>${esc(c.id)}</td><th>Interview Date</th><td>${esc(c.interview_date||'—')} ${esc(c.interview_time||'')}</td></tr>
+      <tr><th>Name of Candidate</th><td><strong>${esc(c.name)}</strong></td><th>Discipline</th><td><strong>${esc(c.discipline)}</strong></td></tr>
+      <tr><th>Designation Applied</th><td>${esc(c.designation)}</td><th>Qualification</th><td>${esc(c.qualification)} ${c.net_set_phd?'('+esc(c.net_set_phd)+')':''}</td></tr>
+      <tr><th>Experience</th><td>${esc(c.experience_years||'—')}</td><th>Publications</th><td>${esc(c.publications||'—')}</td></tr>
+      <tr><th>Phone / Email</th><td colspan="3">${esc(c.phone||'—')} &nbsp;|&nbsp; ${esc(c.email||'—')}</td></tr>
+      <tr><th>Panel Members</th><td colspan="3">${esc(c.panel_members||'—')}</td></tr>
+    </table>
+    <table>
+      <thead><tr><th>Evaluation Criterion</th><th style="width:120px;">Max Marks</th><th style="width:140px;">Marks Awarded</th></tr></thead>
+      <tbody>
+        <tr><td>1. Subject Knowledge &amp; Depth</td><td>10</td><td>${esc(sc.subject||0)}</td></tr>
+        <tr><td>2. Demo Lecture / Communication &amp; Pedagogy</td><td>10</td><td>${esc(sc.demo||0)}</td></tr>
+        <tr><td>3. Research, Publications &amp; NET/SET/Ph.D.</td><td>10</td><td>${esc(sc.research||0)}</td></tr>
+        <tr><td>4. Attitude, Commitment &amp; Institutional Fit</td><td>10</td><td>${esc(sc.attitude||0)}</td></tr>
+        <tr><th>Total Score</th><th>40</th><th>${esc(sc.total||0)}</th></tr>
+      </tbody>
+    </table>
+    <p><strong>Panel Recommendation:</strong> ${esc(c.recommendation||'—')}</p>
+    <p><strong>Remarks:</strong> ${esc(c.remarks||'—')}</p>
+    <div class="signs"><span>Subject Expert</span><span>HoD / S&amp;H</span><span>Principal</span><span>Secretary / Trustee</span></div>
+  `;
+  window.print();
+}
+
+function printOfferNote(){
+  const c = DATA.candidates.find(x=>x.id===EDIT_CID);
+  if(!c) return;
+  document.getElementById('printArea').innerHTML = `
+    ${printHeader('PROVISIONAL SELECTION & APPOINTMENT RECOMMENDATION')}
+    <p><strong>Date:</strong> ${new Date().toISOString().slice(0,10)}</p>
+    <p>Based on the personal interview and demo lecture conducted at <strong>Hindusthan Institute of Technology, Valley Campus, Othakkalmandapam Post, Coimbatore – 641032</strong>, the selection committee recommends the appointment of the following candidate under <strong>Hindusthan Educational &amp; Charitable Trust</strong>:</p>
+    <table>
+      <tr><th style="width:220px;">Candidate Name</th><td><strong>${esc(c.name)}</strong></td></tr>
+      <tr><th>Department / Discipline</th><td>Science and Humanities — <strong>${esc(c.discipline)}</strong></td></tr>
+      <tr><th>Designation</th><td>${esc(c.designation)}</td></tr>
+      <tr><th>Qualification</th><td>${esc(c.qualification)} ${c.net_set_phd?'('+esc(c.net_set_phd)+')':''}</td></tr>
+      <tr><th>Recommended Pay</th><td>${esc(c.offered_pay || c.expected_pay || 'As per Trust / AICTE norms')}</td></tr>
+      <tr><th>Expected Joining Date</th><td>${esc(c.joining_date || 'Immediate / As mutually agreed')}</td></tr>
+      <tr><th>Panel Score &amp; Remarks</th><td>${esc((c.scores||{}).total||0)} / 40 &mdash; ${esc(c.recommendation||'Recommended')}</td></tr>
+    </table>
+    <div class="signs"><span>HoD / S&amp;H</span><span>Principal</span><span>Managing Trustee / Secretary</span></div>
+  `;
+  window.print();
+}
+
+/* ── VACANCY MODAL ────────────────────────────────────────────────────────── */
+function openVacModal(vid=null){
+  EDIT_VID = vid;
+  showMsg('vmMsg','');
+  if(vid){
+    const v = DATA.vacancies.find(x=>x.id===vid);
+    if(!v) return;
+    document.getElementById('vmTitle').textContent = `Edit Vacancy (${v.id})`;
+    document.getElementById('vDisc').value = v.discipline;
+    document.getElementById('vDesig').value = v.designation;
+    document.getElementById('vPosts').value = v.posts;
+    document.getElementById('vYear').value = v.academic_year;
+    document.getElementById('vTarget').value = v.target_date || '';
+    document.getElementById('vStatus').value = v.status;
+    document.getElementById('vQual').value = v.qualification_req || '';
+    document.getElementById('vSpec').value = v.specialization || '';
+    document.getElementById('vDelBtn').style.display = 'inline-block';
+  }else{
+    document.getElementById('vmTitle').textContent = 'Add S&H Vacancy';
+    document.getElementById('vPosts').value = 1;
+    document.getElementById('vYear').value = '2026-2027';
+    document.getElementById('vTarget').value = '';
+    document.getElementById('vStatus').value = 'Open';
+    document.getElementById('vQual').value = 'M.A./M.Sc. with NET/SET/Ph.D. as per AICTE / Anna University norms';
+    document.getElementById('vSpec').value = '';
+    document.getElementById('vDelBtn').style.display = 'none';
+  }
+  openModal('vacModal');
+}
+
+document.getElementById('addVacBtn').onclick = () => openVacModal(null);
+
+document.getElementById('vSaveBtn').onclick = async () => {
+  const payload = {
+    discipline: document.getElementById('vDisc').value,
+    designation: document.getElementById('vDesig').value,
+    posts: document.getElementById('vPosts').value,
+    academic_year: document.getElementById('vYear').value,
+    target_date: document.getElementById('vTarget').value,
+    status: document.getElementById('vStatus').value,
+    qualification_req: document.getElementById('vQual').value,
+    specialization: document.getElementById('vSpec').value
+  };
+  try{
+    if(EDIT_VID) await api(`/api/hr/vacancies/${EDIT_VID}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    else await api('/api/hr/vacancies', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    closeModal('vacModal');
+    showMsg('pageMsg','Vacancy saved.');
+    await loadData();
+  }catch(e){ showMsg('vmMsg', e.message, true); }
+};
+
+document.getElementById('vDelBtn').onclick = async () => {
+  if(!EDIT_VID || !confirm('Delete this vacancy?')) return;
+  await api(`/api/hr/vacancies/${EDIT_VID}`, {method:'DELETE'});
+  closeModal('vacModal');
+  showMsg('pageMsg','Vacancy deleted.');
+  await loadData();
+};
+
+document.getElementById('exportBtn').onclick = () => location.href = '/api/hr/export/excel';
+['qInput','discFilter','stageFilter'].forEach(id => {
+  document.getElementById(id).addEventListener(id==='qInput'?'input':'change', renderCandidates);
+});
+
+init();
+</script>
+</body>
+</html>

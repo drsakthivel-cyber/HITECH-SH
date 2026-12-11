@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>IQAC File Allocation &amp; Tracking — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --warn:#9A6700; --warn-bg:#FFF6E5; --info:#1D4ED8; --info-bg:#EFF6FF;
+    --purple:#6D28D9; --purple-bg:#F5F3FF;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;}
+  header h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.2px;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  .hdr-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:1320px;margin:0 auto;padding:20px 18px 64px;}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin-bottom:18px;}
+  .stat{background:#fff;border:1px solid var(--border);border-radius:10px;padding:13px 15px;cursor:pointer;transition:border-color .15s,transform .1s;}
+  .stat:hover{border-color:var(--navy);transform:translateY(-1px);}
+  .stat .num{font-size:23px;font-weight:800;color:var(--navy);}
+  .stat.good .num{color:var(--good);}
+  .stat.warn .num{color:var(--warn);}
+  .stat.info .num{color:var(--info);}
+  .stat.bad .num{color:var(--bad);}
+  .stat.purple .num{color:var(--purple);}
+  .stat .lbl{font-size:11px;color:var(--grey);font-weight:700;text-transform:uppercase;letter-spacing:.3px;margin-top:2px;}
+
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:18px;}
+  .tabs{display:flex;gap:8px;margin-bottom:14px;border-bottom:1px solid var(--border);padding-bottom:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;}
+  .tab-btns{display:flex;gap:8px;flex-wrap:wrap;}
+  .tab-btn{background:#fff;color:var(--navy);border:1px solid var(--border);padding:7px 14px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer;}
+  .tab-btn.active{background:var(--navy);color:#fff;border-color:var(--navy);}
+
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;}
+  .field{display:flex;flex-direction:column;gap:4px;min-width:150px;flex:1;}
+  .field label{font-size:11.5px;color:var(--grey);font-weight:600;}
+  select,input[type=text],input[type=url],input[type=date],input[type=number],textarea{
+    padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff;width:100%;font-family:inherit;
+  }
+  textarea{resize:vertical;min-height:70px;}
+
+  button{background:var(--navy);color:#fff;border:none;padding:8px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button.secondary:hover{background:#EEF0F6;}
+  button.good{background:var(--good);color:#fff;}
+  button.good:hover{filter:brightness(1.08);}
+  button.danger{background:#fff;color:var(--bad);border:1px solid var(--bad);}
+  button.danger:hover{background:var(--bad-bg);}
+  button.sm{padding:5px 10px;font-size:12px;}
+  button.gold{background:var(--gold);color:#16213E;}
+
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;}
+  th{background:var(--grey-bg);color:var(--navy);font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;}
+  tr:hover td{background:#FAFAF7;}
+
+  .pill{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:700;white-space:nowrap;}
+  .st-Pending{background:var(--grey-bg);color:#4B5563;}
+  .st-InProgress{background:var(--info-bg);color:var(--info);}
+  .st-Submitted{background:var(--purple-bg);color:var(--purple);}
+  .st-NeedsRevision{background:var(--bad-bg);color:var(--bad);}
+  .st-Verified{background:var(--good-bg);color:var(--good);}
+
+  .fac-tag{display:inline-block;background:#EEF0F6;color:var(--navy);padding:2px 8px;border-radius:4px;font-size:11.5px;font-weight:600;margin:1px 3px 1px 0;}
+  .cat-tag{display:inline-block;background:#F4F3EF;color:#4B5563;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;}
+  .overdue{color:var(--bad);font-weight:700;font-size:11.5px;}
+  .att-badge{display:inline-flex;align-items:center;gap:4px;background:#EEF0F6;color:var(--navy);padding:2px 8px;border-radius:12px;font-size:11.5px;font-weight:600;}
+
+  .msg{padding:9px 13px;border-radius:7px;font-size:13px;margin:10px 0;}
+  .msg.ok{background:var(--good-bg);color:var(--good);}
+  .msg.err{background:var(--bad-bg);color:var(--bad);}
+
+  .modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.52);display:none;align-items:center;justify-content:center;z-index:1000;padding:16px;}
+  .modal-bg.open{display:flex;}
+  .modal{background:#fff;border-radius:12px;max-width:740px;width:100%;max-height:92vh;overflow-y:auto;padding:22px 24px;box-shadow:0 18px 45px rgba(0,0,0,.22);}
+  .modal h2{margin:0 0 14px;font-size:16px;color:var(--navy);display:flex;justify-content:space-between;align-items:center;gap:10px;}
+
+  .section-box{border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-top:12px;background:#FCFCFA;}
+  .section-box h3{margin:0 0 10px;font-size:13px;color:var(--navy);text-transform:uppercase;letter-spacing:.3px;}
+  .att-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#fff;margin-bottom:6px;font-size:12.5px;}
+  .hist-item{border-left:3px solid var(--navy);padding:6px 10px;margin-bottom:8px;background:#fff;border-radius:0 6px 6px 0;font-size:12.5px;}
+  .hist-item .meta{font-size:11px;color:var(--grey);margin-bottom:2px;}
+
+  .prog-bar{height:8px;background:#E5E7EB;border-radius:99px;overflow:hidden;min-width:90px;}
+  .prog-fill{height:100%;background:var(--good);border-radius:99px;}
+
+  .chip-wrap{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
+  .chip{display:inline-flex;align-items:center;gap:5px;background:var(--navy);color:#fff;padding:3px 9px;border-radius:16px;font-size:12px;}
+  .chip button{background:none;border:none;color:#fff;padding:0;font-size:14px;line-height:1;cursor:pointer;}
+
+  .empty{text-align:center;padding:36px;color:var(--grey);font-size:13.5px;}
+
+  /* Official Print View */
+  #printArea{display:none;}
+  @media print{
+    body{background:#fff;color:#000;}
+    header, main, .modal-bg{display:none !important;}
+    #printArea{display:block !important; padding:10px 18px; font-family:"Times New Roman", serif;}
+    #printArea h2, #printArea h3{text-align:center;margin:3px 0;font-size:15px;}
+    #printArea .sub-title{font-weight:bold;margin:12px 0 8px;font-size:13px;}
+    #printArea table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;}
+    #printArea th, #printArea td{border:1px solid #000;padding:5px 7px;vertical-align:top;text-align:left;}
+    #printArea th{background:#f0f0f0;color:#000;text-transform:none;font-size:12px;}
+    #printArea .sign-row{display:flex;justify-content:space-between;margin-top:46px;font-weight:bold;font-size:13px;padding:0 20px;}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>IQAC — File Allocation &amp; Tracking</h1>
+    <div class="sub" id="deptSub">Hindusthan Institute of Technology &mdash; Department of Science and Humanities</div>
+  </div>
+  <div class="hdr-actions">
+    <select id="yearSelect" style="width:auto;background:#1F2C50;color:#fff;border-color:rgba(255,255,255,.25);"></select>
+    <button class="secondary sm" id="exportBtn">Export Excel</button>
+    <button class="secondary sm" id="printBtn">Print Official Sheet</button>
+    <a class="back" href="/app">&larr; Dashboard</a>
+  </div>
+</header>
+
+<main>
+  <div class="stats" id="statsBar">
+    <div class="stat" onclick="quickFilter('ALL')"><div class="num" id="stTotal">0</div><div class="lbl">Total Files</div></div>
+    <div class="stat" onclick="quickFilter('Pending')"><div class="num" id="stPending">0</div><div class="lbl">Pending</div></div>
+    <div class="stat info" onclick="quickFilter('In Progress')"><div class="num" id="stProg">0</div><div class="lbl">In Progress</div></div>
+    <div class="stat purple" onclick="quickFilter('Submitted')"><div class="num" id="stSub">0</div><div class="lbl">Submitted</div></div>
+    <div class="stat bad" onclick="quickFilter('Needs Revision')"><div class="num" id="stRev">0</div><div class="lbl">Needs Revision</div></div>
+    <div class="stat good" onclick="quickFilter('Verified')"><div class="num" id="stVer">0</div><div class="lbl">Verified</div></div>
+    <div class="stat warn" onclick="quickFilter('OVERDUE')"><div class="num" id="stOver">0</div><div class="lbl">Overdue</div></div>
+  </div>
+
+  <div class="card">
+    <div class="tabs">
+      <div class="tab-btns">
+        <button class="tab-btn active" id="tabFilesBtn" onclick="switchTab('files')">File Tracker</button>
+        <button class="tab-btn" id="tabFacBtn" onclick="switchTab('faculty')">Faculty Progress Summary</button>
+      </div>
+      <div class="row" id="adminBar" style="display:none;">
+        <button class="sm" id="addAllocBtn">+ Allocate New File</button>
+        <button class="secondary sm" id="bulkDueBtn">Set Bulk Due Date</button>
+        <button class="secondary sm" id="cloneYearBtn">Clone to New Year</button>
+      </div>
+    </div>
+
+    <div id="pageMsg"></div>
+
+    <!-- TAB 1: FILE TRACKER -->
+    <div id="tabFiles">
+      <div class="row" style="margin-bottom:12px;">
+        <div class="field" style="min-width:200px;flex:1.4;">
+          <label>Search File / S.No / Remarks</label>
+          <input type="text" id="qInput" placeholder="e.g. Master attendance, ISO, 8...">
+        </div>
+        <div class="field">
+          <label>Faculty Incharge</label>
+          <select id="facFilter"><option value="ALL">All Faculty</option></select>
+        </div>
+        <div class="field">
+          <label>Category</label>
+          <select id="catFilter"><option value="ALL">All Categories</option></select>
+        </div>
+        <div class="field" style="max-width:165px;">
+          <label>Status</label>
+          <select id="statusFilter">
+            <option value="ALL">All Statuses</option>
+            <option value="Pending">Pending</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Submitted">Submitted</option>
+            <option value="Needs Revision">Needs Revision</option>
+            <option value="Verified">Verified</option>
+            <option value="OVERDUE">Overdue Only</option>
+          </select>
+        </div>
+        <div class="field" style="max-width:155px;">
+          <label>View Mode</label>
+          <select id="viewMode">
+            <option value="flat">List View</option>
+            <option value="grouped">Grouped by S.No</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:55px;">S.No</th>
+              <th style="min-width:190px;">Faculty Incharge(s)</th>
+              <th style="min-width:250px;">File Allotted</th>
+              <th>Category</th>
+              <th>Status</th>
+              <th>Due Date</th>
+              <th>Files / Links</th>
+              <th>Last Updated</th>
+              <th style="min-width:140px;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="filesTbody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="emptyFiles" style="display:none;">No IQAC file allocations match the current filters.</div>
+    </div>
+
+    <!-- TAB 2: FACULTY PROGRESS SUMMARY -->
+    <div id="tabFaculty" style="display:none;">
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Faculty Name</th>
+              <th>Total Allotted</th>
+              <th>Pending</th>
+              <th>In Progress</th>
+              <th>Submitted</th>
+              <th>Needs Revision</th>
+              <th>Verified</th>
+              <th>Completion</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="facTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- UPDATE / DETAILS MODAL -->
+<div class="modal-bg" id="updateModal">
+  <div class="modal">
+    <h2>
+      <span id="umTitle">Update File Status</span>
+      <button class="secondary sm" onclick="closeModal('updateModal')">Close</button>
+    </h2>
+    <div id="umMeta" style="font-size:13px;color:var(--grey);margin-bottom:10px;"></div>
+    <div id="umMsg"></div>
+
+    <div class="section-box">
+      <h3>Status &amp; Remarks Update</h3>
+      <div class="row">
+        <div class="field">
+          <label>Updating As (Faculty Name)</label>
+          <select id="umActor"></select>
+        </div>
+        <div class="field">
+          <label>Status</label>
+          <select id="umStatus"></select>
+        </div>
+      </div>
+      <div class="field" style="margin-top:10px;">
+        <label>Remarks / Progress Notes</label>
+        <textarea id="umRemarks" placeholder="e.g. Updated up to Dec 2026, signed copy uploaded..."></textarea>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="umSaveBtn">Save Update</button>
+        <button class="good sm" id="umVerifyBtn" style="display:none;" onclick="quickReview('Verified')">Mark Verified</button>
+        <button class="danger sm" id="umRevBtn" style="display:none;" onclick="quickReview('Needs Revision')">Request Revision</button>
+      </div>
+    </div>
+
+    <div class="section-box">
+      <h3>Uploaded Proof / Documents (Max 15 MB)</h3>
+      <div id="umFilesList"></div>
+      <div class="row" style="margin-top:8px;">
+        <div class="field">
+          <input type="file" id="umFileInput">
+        </div>
+        <button class="secondary sm" id="umUploadBtn">Upload File</button>
+      </div>
+    </div>
+
+    <div class="section-box">
+      <h3>External Links (Google Drive / OneDrive / Docs)</h3>
+      <div id="umLinksList"></div>
+      <div class="row" style="margin-top:8px;">
+        <div class="field" style="max-width:190px;">
+          <input type="text" id="umLinkTitle" placeholder="Link label (e.g. Drive Folder)">
+        </div>
+        <div class="field">
+          <input type="url" id="umLinkUrl" placeholder="https://drive.google.com/...">
+        </div>
+        <button class="secondary sm" id="umAddLinkBtn">Add Link</button>
+      </div>
+    </div>
+
+    <div class="section-box">
+      <h3>Update History</h3>
+      <div id="umHistory"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ADMIN ALLOCATE / EDIT MODAL -->
+<div class="modal-bg" id="allocModal">
+  <div class="modal" style="max-width:580px;">
+    <h2>
+      <span id="amTitle">Allocate New File</span>
+      <button class="secondary sm" onclick="closeModal('allocModal')">Close</button>
+    </h2>
+    <div id="amMsg"></div>
+    <div class="row">
+      <div class="field" style="max-width:100px;">
+        <label>S.No</label>
+        <input type="number" id="amSno" min="1" placeholder="Auto">
+      </div>
+      <div class="field">
+        <label>Academic Year</label>
+        <input type="text" id="amYear" placeholder="2026-2027">
+      </div>
+      <div class="field">
+        <label>Due Date (Optional)</label>
+        <input type="date" id="amDue">
+      </div>
+    </div>
+    <div class="field" style="margin-top:10px;">
+      <label>File Allotted (Name / Description)</label>
+      <input type="text" id="amFileName" placeholder="e.g. Master attendance">
+    </div>
+    <div class="field" style="margin-top:10px;">
+      <label>Category</label>
+      <select id="amCategory"></select>
+    </div>
+    <div class="field" style="margin-top:10px;">
+      <label>Faculty Incharge(s)</label>
+      <div class="row">
+        <div class="field">
+          <select id="amFacPick"><option value="">-- Select from Staff List --</option></select>
+        </div>
+        <button type="button" class="secondary sm" onclick="addInchargeFromPick()">+ Add</button>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <div class="field">
+          <input type="text" id="amFacCustom" placeholder="Or type faculty name and click Add">
+        </div>
+        <button type="button" class="secondary sm" onclick="addInchargeCustom()">+ Add Name</button>
+      </div>
+      <div class="chip-wrap" id="amChips"></div>
+    </div>
+    <div style="margin-top:16px;display:flex;justify-content:space-between;gap:8px;">
+      <button class="danger" id="amDeleteBtn" style="display:none;">Delete Allocation</button>
+      <button id="amSaveBtn" style="margin-left:auto;">Save Allocation</button>
+    </div>
+  </div>
+</div>
+
+<!-- PRINTABLE OFFICIAL SHEET -->
+<div id="printArea">
+  <h2>HINDUSTHAN INSTITUTE OF TECHNOLOGY</h2>
+  <h3 id="printDept">DEPARTMENT OF SCIENCE AND HUMANITIES</h3>
+  <div class="sub-title" id="printSub">LIST OF FILE INCHARGES (2026-2027)</div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:55px;">S.No</th>
+        <th style="width:210px;">Name of the Faculty</th>
+        <th>File Allotted</th>
+        <th style="width:120px;">Signature</th>
+      </tr>
+    </thead>
+    <tbody id="printTbody"></tbody>
+  </table>
+  <div class="sign-row">
+    <span>IQAC Coordinator</span>
+    <span>HoD / S&amp;H</span>
+  </div>
+</div>
+
+<script>
+let ME = {role:'staff', name:'Staff', username:''};
+let ALL_ITEMS = [];
+let STAFF_NAMES = [];
+let CATEGORIES = [];
+let STATUSES = [];
+let YEARS = ['2026-2027'];
+let CURRENT_FID = null;
+let EDIT_FID = null;
+let AM_INCHARGES = [];
+
+const esc = s => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const stClass = st => 'st-' + String(st||'Pending').replace(/\s+/g,'');
+const todayStr = () => new Date().toISOString().slice(0,10);
+
+function showMsg(elId, txt, isErr=false){
+  const el = document.getElementById(elId);
+  if(!el) return;
+  el.innerHTML = txt ? `<div class="msg ${isErr?'err':'ok'}">${esc(txt)}</div>` : '';
+  if(txt) setTimeout(()=>{ if(el.innerHTML.includes(esc(txt))) el.innerHTML=''; }, 5000);
+}
+
+function openModal(id){ document.getElementById(id).classList.add('open'); }
+function closeModal(id){ document.getElementById(id).classList.remove('open'); }
+
+async function api(url, opts={}){
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function init(){
+  try{
+    ME = await api('/api/auth/me');
+  }catch(e){
+    location.href = '/login';
+    return;
+  }
+  if(ME.role === 'admin'){
+    document.getElementById('adminBar').style.display = 'flex';
+  }
+  await loadData();
+}
+
+async function loadData(){
+  const yr = document.getElementById('yearSelect').value || '2026-2027';
+  const d = await api('/api/iqac/files?year=' + encodeURIComponent(yr || 'ALL'));
+  ALL_ITEMS = d.items || [];
+  STAFF_NAMES = d.staff_names || [];
+  CATEGORIES = d.categories || [];
+  STATUSES = d.statuses || ['Pending','In Progress','Submitted','Needs Revision','Verified'];
+  YEARS = d.academic_years || ['2026-2027'];
+
+  // Populate Year select
+  const ySel = document.getElementById('yearSelect');
+  const prevY = ySel.value || '2026-2027';
+  ySel.innerHTML = YEARS.map(y => `<option value="${esc(y)}">${esc(y)}</option>`).join('') + '<option value="ALL">All Years</option>';
+  ySel.value = YEARS.includes(prevY) || prevY === 'ALL' ? prevY : YEARS[0];
+
+  // Populate Faculty filter & modal pickers
+  const fSel = document.getElementById('facFilter');
+  const prevF = fSel.value || 'ALL';
+  fSel.innerHTML = '<option value="ALL">All Faculty</option>' + STAFF_NAMES.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  fSel.value = prevF;
+
+  const amPick = document.getElementById('amFacPick');
+  amPick.innerHTML = '<option value="">-- Select from Staff List --</option>' + STAFF_NAMES.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+
+  const cSel = document.getElementById('catFilter');
+  const prevC = cSel.value || 'ALL';
+  cSel.innerHTML = '<option value="ALL">All Categories</option>' + CATEGORIES.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  cSel.value = prevC;
+
+  document.getElementById('amCategory').innerHTML = CATEGORIES.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+
+  renderAll();
+}
+
+function isOverdue(it){
+  return it.due_date && it.status !== 'Verified' && it.status !== 'Submitted' && it.due_date < todayStr();
+}
+
+function getFiltered(){
+  const q = document.getElementById('qInput').value.trim().toLowerCase();
+  const fac = document.getElementById('facFilter').value;
+  const cat = document.getElementById('catFilter').value;
+  const st = document.getElementById('statusFilter').value;
+
+  return ALL_ITEMS.filter(it => {
+    if(fac !== 'ALL' && !(it.incharges||[]).includes(fac)) return false;
+    if(cat !== 'ALL' && it.category !== cat) return false;
+    if(st === 'OVERDUE'){ if(!isOverdue(it)) return false; }
+    else if(st !== 'ALL' && it.status !== st) return false;
+    if(q){
+      const hay = `${it.s_no} ${it.file_name} ${(it.incharges||[]).join(' ')} ${it.remarks||''} ${it.category||''}`.toLowerCase();
+      if(!hay.includes(q)) return false;
+    }
+    return true;
+  }).sort((a,b)=>(Number(a.s_no)||0)-(Number(b.s_no)||0) || a.id.localeCompare(b.id));
+}
+
+function renderStats(){
+  const cnt = {total:ALL_ITEMS.length, Pending:0, 'In Progress':0, Submitted:0, 'Needs Revision':0, Verified:0, over:0};
+  ALL_ITEMS.forEach(it=>{
+    if(cnt[it.status] !== undefined) cnt[it.status]++;
+    if(isOverdue(it)) cnt.over++;
+  });
+  document.getElementById('stTotal').textContent = cnt.total;
+  document.getElementById('stPending').textContent = cnt.Pending;
+  document.getElementById('stProg').textContent = cnt['In Progress'];
+  document.getElementById('stSub').textContent = cnt.Submitted;
+  document.getElementById('stRev').textContent = cnt['Needs Revision'];
+  document.getElementById('stVer').textContent = cnt.Verified;
+  document.getElementById('stOver').textContent = cnt.over;
+}
+
+function quickFilter(val){
+  switchTab('files');
+  document.getElementById('statusFilter').value = val;
+  renderFiles();
+}
+
+function renderAll(){
+  renderStats();
+  renderFiles();
+  renderFacultySummary();
+}
+
+function renderFiles(){
+  const rows = getFiltered();
+  const tbody = document.getElementById('filesTbody');
+  const empty = document.getElementById('emptyFiles');
+  const mode = document.getElementById('viewMode').value;
+
+  if(!rows.length){
+    tbody.innerHTML = '';
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = 'none';
+
+  let lastGroupKey = null;
+  tbody.innerHTML = rows.map(it => {
+    const attCnt = (it.files||[]).length + (it.links||[]).length;
+    const over = isOverdue(it);
+    const inchargesHtml = (it.incharges||[]).map(n=>`<span class="fac-tag">${esc(n)}</span>`).join('');
+    const groupKey = `${it.s_no}|${(it.incharges||[]).join(',')}`;
+    const showGroup = mode === 'flat' || groupKey !== lastGroupKey;
+    lastGroupKey = groupKey;
+
+    return `<tr>
+      <td><strong>${showGroup ? esc(it.s_no) : ''}</strong></td>
+      <td>${showGroup ? inchargesHtml : '<span style="color:var(--grey);font-size:11.5px;">&rdsh; same incharge(s)</span>'}</td>
+      <td>
+        <strong>${esc(it.file_name)}</strong>
+        ${it.remarks ? `<div style="font-size:11.5px;color:var(--grey);margin-top:3px;">${esc(it.remarks)}</div>` : ''}
+      </td>
+      <td><span class="cat-tag">${esc(it.category)}</span></td>
+      <td><span class="pill ${stClass(it.status)}">${esc(it.status)}</span></td>
+      <td>${it.due_date ? (over ? `<span class="overdue">${esc(it.due_date)} (Overdue)</span>` : esc(it.due_date)) : '<span style="color:var(--grey);">—</span>'}</td>
+      <td>${attCnt ? `<span class="att-badge">${attCnt} item${attCnt>1?'s':''}</span>` : '<span style="color:var(--grey);">—</span>'}</td>
+      <td style="font-size:11.5px;color:var(--grey);">${esc(it.updated_at||'—')}<br>${esc(it.updated_by||'')}</td>
+      <td>
+        <button class="sm" onclick="openUpdateModal('${esc(it.id)}')">Update / Files</button>
+        ${ME.role==='admin' ? `<button class="secondary sm" style="margin-top:4px;" onclick="openAllocModal('${esc(it.id)}')">Edit</button>` : ''}
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function renderFacultySummary(){
+  const map = {};
+  ALL_ITEMS.forEach(it => {
+    (it.incharges||[]).forEach(fac => {
+      if(!map[fac]) map[fac] = {total:0, Pending:0, 'In Progress':0, Submitted:0, 'Needs Revision':0, Verified:0};
+      map[fac].total++;
+      if(map[fac][it.status] !== undefined) map[fac][it.status]++;
+    });
+  });
+  const facs = Object.keys(map).sort((a,b)=>a.localeCompare(b));
+  document.getElementById('facTbody').innerHTML = facs.map((fac, idx) => {
+    const d = map[fac];
+    const done = d.Submitted + d.Verified;
+    const pct = d.total ? Math.round(done * 100 / d.total) : 0;
+    return `<tr>
+      <td>${idx+1}</td>
+      <td><strong>${esc(fac)}</strong></td>
+      <td>${d.total}</td>
+      <td>${d.Pending}</td>
+      <td>${d['In Progress']}</td>
+      <td>${d.Submitted}</td>
+      <td>${d['Needs Revision']}</td>
+      <td>${d.Verified}</td>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <div class="prog-bar"><div class="prog-fill" style="width:${pct}%"></div></div>
+          <span style="font-size:12px;font-weight:700;">${pct}%</span>
+        </div>
+      </td>
+      <td><button class="secondary sm" onclick="filterByFaculty('${esc(fac).replace(/'/g,"\\'")}')">View Files</button></td>
+    </tr>`;
+  }).join('');
+}
+
+function filterByFaculty(fac){
+  document.getElementById('facFilter').value = fac;
+  switchTab('files');
+  renderFiles();
+}
+
+function switchTab(tab){
+  document.getElementById('tabFiles').style.display = tab==='files' ? 'block' : 'none';
+  document.getElementById('tabFaculty').style.display = tab==='faculty' ? 'block' : 'none';
+  document.getElementById('tabFilesBtn').classList.toggle('active', tab==='files');
+  document.getElementById('tabFacBtn').classList.toggle('active', tab==='faculty');
+}
+
+/* ── UPDATE / FILES / LINKS MODAL ─────────────────────────────────────────── */
+function openUpdateModal(fid){
+  const it = ALL_ITEMS.find(x=>x.id===fid);
+  if(!it) return;
+  CURRENT_FID = fid;
+  document.getElementById('umTitle').textContent = `S.No ${it.s_no} — ${it.file_name}`;
+  document.getElementById('umMeta').innerHTML = `<strong>Incharge(s):</strong> ${(it.incharges||[]).map(esc).join(', ')} &nbsp;|&nbsp; <strong>Category:</strong> ${esc(it.category)} &nbsp;|&nbsp; <strong>Due:</strong> ${esc(it.due_date||'Not set')}`;
+  showMsg('umMsg','');
+
+  // Actor selector (assigned incharges first, then ME.name, then all staff)
+  const actors = Array.from(new Set([...(it.incharges||[]), ME.name || 'Staff', ...STAFF_NAMES]));
+  const actorSel = document.getElementById('umActor');
+  actorSel.innerHTML = actors.map(a=>`<option value="${esc(a)}">${esc(a)}</option>`).join('');
+  if((it.incharges||[]).includes(ME.name)) actorSel.value = ME.name;
+  else if(ME.role === 'admin') actorSel.value = ME.name || 'Administrator';
+
+  // Status options
+  const allowed = ME.role === 'admin' ? STATUSES : ['Pending','In Progress','Submitted'];
+  const stSel = document.getElementById('umStatus');
+  stSel.innerHTML = allowed.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  if(!allowed.includes(it.status)){
+    stSel.innerHTML += `<option value="${esc(it.status)}">${esc(it.status)}</option>`;
+  }
+  stSel.value = it.status;
+  document.getElementById('umRemarks').value = it.remarks || '';
+
+  document.getElementById('umVerifyBtn').style.display = ME.role==='admin' ? 'inline-block' : 'none';
+  document.getElementById('umRevBtn').style.display = ME.role==='admin' ? 'inline-block' : 'none';
+
+  renderModalAttachments(it);
+  openModal('updateModal');
+}
+
+function renderModalAttachments(it){
+  const fl = document.getElementById('umFilesList');
+  const files = it.files || [];
+  fl.innerHTML = files.length ? files.map(f => `
+    <div class="att-item">
+      <div><strong>${esc(f.name)}</strong> <span style="color:var(--grey);">(${(f.size/1024).toFixed(1)} KB · ${esc(f.uploaded_by)} · ${esc(f.uploaded_at)})</span></div>
+      <div style="display:flex;gap:6px;">
+        <a href="/api/iqac/files/${esc(it.id)}/download/${esc(f.id)}" target="_blank"><button type="button" class="secondary sm">Download</button></a>
+        <button type="button" class="danger sm" onclick="deleteAttachment('${esc(it.id)}','${esc(f.id)}')">Remove</button>
+      </div>
+    </div>`).join('') : '<div style="font-size:12.5px;color:var(--grey);">No files uploaded yet.</div>';
+
+  const ll = document.getElementById('umLinksList');
+  const links = it.links || [];
+  ll.innerHTML = links.length ? links.map((l, idx) => `
+    <div class="att-item">
+      <div><a href="${esc(l.url)}" target="_blank" rel="noopener" style="color:var(--info);font-weight:600;">${esc(l.title)}</a> <span style="color:var(--grey);">(${esc(l.added_by)} · ${esc(l.added_at)})</span></div>
+      <button type="button" class="danger sm" onclick="deleteLink('${esc(it.id)}',${idx})">Remove</button>
+    </div>`).join('') : '<div style="font-size:12.5px;color:var(--grey);">No external links added yet.</div>';
+
+  const hl = document.getElementById('umHistory');
+  const hist = it.history || [];
+  hl.innerHTML = hist.length ? hist.map(h => `
+    <div class="hist-item">
+      <div class="meta">${esc(h.at)} &middot; <strong>${esc(h.by)}</strong> &middot; ${esc(h.action)} ${h.from_status && h.to_status && h.from_status!==h.to_status ? `(${esc(h.from_status)} &rarr; ${esc(h.to_status)})` : ''}</div>
+      <div>${esc(h.note||'')}</div>
+    </div>`).join('') : '<div style="font-size:12.5px;color:var(--grey);">No history yet.</div>';
+}
+
+document.getElementById('umSaveBtn').onclick = async () => {
+  if(!CURRENT_FID) return;
+  try{
+    const res = await api(`/api/iqac/files/${CURRENT_FID}/update`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        status: document.getElementById('umStatus').value,
+        remarks: document.getElementById('umRemarks').value,
+        actor_name: document.getElementById('umActor').value
+      })
+    });
+    replaceItem(res.item);
+    renderModalAttachments(res.item);
+    showMsg('umMsg','Update saved successfully.');
+  }catch(e){ showMsg('umMsg', e.message, true); }
+};
+
+async function quickReview(targetStatus){
+  document.getElementById('umStatus').value = targetStatus;
+  document.getElementById('umSaveBtn').click();
+}
+
+document.getElementById('umUploadBtn').onclick = async () => {
+  const inp = document.getElementById('umFileInput');
+  if(!inp.files.length){ showMsg('umMsg','Please select a file first.', true); return; }
+  const fd = new FormData();
+  fd.append('file', inp.files[0]);
+  fd.append('actor_name', document.getElementById('umActor').value);
+  try{
+    const res = await fetch(`/api/iqac/files/${CURRENT_FID}/upload`, {method:'POST', body:fd});
+    const d = await res.json();
+    if(!res.ok) throw new Error(d.error || 'Upload failed');
+    inp.value = '';
+    replaceItem(d.item);
+    renderModalAttachments(d.item);
+    showMsg('umMsg','File uploaded.');
+  }catch(e){ showMsg('umMsg', e.message, true); }
+};
+
+async function deleteAttachment(fid, blobId){
+  if(!confirm('Remove this uploaded file?')) return;
+  try{
+    const d = await api(`/api/iqac/files/${fid}/attachment/${blobId}`, {method:'DELETE'});
+    replaceItem(d.item);
+    renderModalAttachments(d.item);
+  }catch(e){ showMsg('umMsg', e.message, true); }
+}
+
+document.getElementById('umAddLinkBtn').onclick = async () => {
+  const title = document.getElementById('umLinkTitle').value.trim() || 'Document Link';
+  const url = document.getElementById('umLinkUrl').value.trim();
+  if(!url){ showMsg('umMsg','Enter a valid URL starting with https://', true); return; }
+  try{
+    const d = await api(`/api/iqac/files/${CURRENT_FID}/link`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({title, url, actor_name:document.getElementById('umActor').value})
+    });
+    document.getElementById('umLinkTitle').value = '';
+    document.getElementById('umLinkUrl').value = '';
+    replaceItem(d.item);
+    renderModalAttachments(d.item);
+    showMsg('umMsg','Link added.');
+  }catch(e){ showMsg('umMsg', e.message, true); }
+};
+
+async function deleteLink(fid, idx){
+  try{
+    const d = await api(`/api/iqac/files/${fid}/link/${idx}`, {method:'DELETE'});
+    replaceItem(d.item);
+    renderModalAttachments(d.item);
+  }catch(e){ showMsg('umMsg', e.message, true); }
+}
+
+function replaceItem(updated){
+  const i = ALL_ITEMS.findIndex(x=>x.id===updated.id);
+  if(i>=0) ALL_ITEMS[i] = updated;
+  renderAll();
+}
+
+/* ── ADMIN ALLOCATE / EDIT MODAL ──────────────────────────────────────────── */
+function renderChips(){
+  document.getElementById('amChips').innerHTML = AM_INCHARGES.map((n,i)=>`
+    <span class="chip">${esc(n)} <button type="button" onclick="removeIncharge(${i})">&times;</button></span>
+  `).join('');
+}
+function addInchargeFromPick(){
+  const v = document.getElementById('amFacPick').value.trim();
+  if(v && !AM_INCHARGES.includes(v)){ AM_INCHARGES.push(v); renderChips(); }
+}
+function addInchargeCustom(){
+  const inp = document.getElementById('amFacCustom');
+  const v = inp.value.trim();
+  if(v && !AM_INCHARGES.includes(v)){ AM_INCHARGES.push(v); inp.value=''; renderChips(); }
+}
+function removeIncharge(i){ AM_INCHARGES.splice(i,1); renderChips(); }
+
+function openAllocModal(fid=null){
+  EDIT_FID = fid;
+  showMsg('amMsg','');
+  if(fid){
+    const it = ALL_ITEMS.find(x=>x.id===fid);
+    if(!it) return;
+    document.getElementById('amTitle').textContent = 'Edit File Allocation';
+    document.getElementById('amSno').value = it.s_no;
+    document.getElementById('amYear').value = it.academic_year;
+    document.getElementById('amDue').value = it.due_date || '';
+    document.getElementById('amFileName').value = it.file_name;
+    document.getElementById('amCategory').value = it.category;
+    AM_INCHARGES = [...(it.incharges||[])];
+    document.getElementById('amDeleteBtn').style.display = 'inline-block';
+  }else{
+    document.getElementById('amTitle').textContent = 'Allocate New File';
+    document.getElementById('amSno').value = '';
+    document.getElementById('amYear').value = document.getElementById('yearSelect').value === 'ALL' ? '2026-2027' : document.getElementById('yearSelect').value;
+    document.getElementById('amDue').value = '';
+    document.getElementById('amFileName').value = '';
+    AM_INCHARGES = [];
+    document.getElementById('amDeleteBtn').style.display = 'none';
+  }
+  renderChips();
+  openModal('allocModal');
+}
+
+document.getElementById('addAllocBtn').onclick = () => openAllocModal(null);
+
+document.getElementById('amSaveBtn').onclick = async () => {
+  const payload = {
+    s_no: document.getElementById('amSno').value,
+    academic_year: document.getElementById('amYear').value.trim(),
+    due_date: document.getElementById('amDue').value,
+    file_name: document.getElementById('amFileName').value.trim(),
+    category: document.getElementById('amCategory').value,
+    incharges: AM_INCHARGES
+  };
+  try{
+    if(EDIT_FID){
+      await api(`/api/iqac/files/${EDIT_FID}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      showMsg('pageMsg','Allocation updated.');
+    }else{
+      await api('/api/iqac/files', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      showMsg('pageMsg','New file allocated.');
+    }
+    closeModal('allocModal');
+    await loadData();
+  }catch(e){ showMsg('amMsg', e.message, true); }
+};
+
+document.getElementById('amDeleteBtn').onclick = async () => {
+  if(!EDIT_FID || !confirm('Delete this file allocation and any uploaded attachments?')) return;
+  try{
+    await api(`/api/iqac/files/${EDIT_FID}`, {method:'DELETE'});
+    closeModal('allocModal');
+    showMsg('pageMsg','Allocation deleted.');
+    await loadData();
+  }catch(e){ showMsg('amMsg', e.message, true); }
+};
+
+document.getElementById('bulkDueBtn').onclick = async () => {
+  const dt = prompt('Enter Due Date (YYYY-MM-DD) for all currently filtered files (leave blank to clear):', todayStr());
+  if(dt === null) return;
+  const ids = getFiltered().map(x=>x.id);
+  if(!ids.length){ showMsg('pageMsg','No filtered files to update.', true); return; }
+  try{
+    const r = await api('/api/iqac/bulk-due-date', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ids, due_date:dt.trim()})
+    });
+    showMsg('pageMsg', `Updated due date on ${r.updated} file(s).`);
+    await loadData();
+  }catch(e){ showMsg('pageMsg', e.message, true); }
+};
+
+document.getElementById('cloneYearBtn').onclick = async () => {
+  const fromY = document.getElementById('yearSelect').value;
+  if(fromY === 'ALL'){ alert('Select a specific source Academic Year first.'); return; }
+  const toY = prompt(`Clone all allocations from ${fromY} to new Academic Year (e.g. 2027-2028):`, '');
+  if(!toY || !toY.trim()) return;
+  try{
+    const r = await api('/api/iqac/clone-year', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({from_year:fromY, to_year:toY.trim()})
+    });
+    showMsg('pageMsg', `Cloned ${r.cloned} allocations to ${r.to_year}.`);
+    document.getElementById('yearSelect').value = r.to_year;
+    await loadData();
+  }catch(e){ showMsg('pageMsg', e.message, true); }
+};
+
+/* ── EXPORT & OFFICIAL PRINT ──────────────────────────────────────────────── */
+document.getElementById('exportBtn').onclick = () => {
+  const yr = document.getElementById('yearSelect').value || '2026-2027';
+  location.href = `/api/iqac/export/excel?year=${encodeURIComponent(yr)}`;
+};
+
+document.getElementById('printBtn').onclick = () => {
+  const yr = document.getElementById('yearSelect').value || '2026-2027';
+  document.getElementById('printSub').textContent = `LIST OF FILE INCHARGES (${yr})`;
+  const rows = getFiltered();
+  // Group by S.No + incharges to match official sheet
+  const groups = [];
+  const map = new Map();
+  rows.forEach(it => {
+    const key = `${it.s_no}|${(it.incharges||[]).join(', ')}`;
+    if(!map.has(key)){
+      const g = {s_no: it.s_no, incharges: it.incharges||[], files: []};
+      map.set(key, g);
+      groups.push(g);
+    }
+    map.get(key).files.push(it.file_name);
+  });
+  document.getElementById('printTbody').innerHTML = groups.map(g => `
+    <tr>
+      <td>${esc(g.s_no)}</td>
+      <td>${g.incharges.map(esc).join('<br>')}</td>
+      <td>${g.files.map(esc).join('<br>')}</td>
+      <td></td>
+    </tr>
+  `).join('');
+  window.print();
+};
+
+/* ── LISTENERS ────────────────────────────────────────────────────────────── */
+document.getElementById('yearSelect').onchange = loadData;
+['qInput','facFilter','catFilter','statusFilter','viewMode'].forEach(id => {
+  document.getElementById(id).addEventListener(id==='qInput'?'input':'change', renderFiles);
+});
+
+init();
+</script>
+</body>
+</html>

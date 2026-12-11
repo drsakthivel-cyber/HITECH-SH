@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16213E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>Staff Database — HIT</title>
+<style>
+  :root{
+    --navy:#16213E; --navy-light:#1F2C50; --gold:#C9A24B;
+    --good:#1E7A52; --good-bg:#E8F5EE; --bad:#B23A48; --bad-bg:#FBEAEC;
+    --warn:#9A6700; --warn-bg:#FFF6E5;
+    --grey:#6B7280; --grey-bg:#F4F3EF; --border:#E3E1DA;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F6F2;color:#1B2233;}
+  header{background:var(--navy);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+  header h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.2px;}
+  header .sub{font-size:12px;color:#B9C0D4;margin-top:2px;}
+  header a.back{color:#fff;text-decoration:none;font-size:13px;background:rgba(255,255,255,.12);padding:7px 14px;border-radius:6px;}
+  header a.back:hover{background:rgba(255,255,255,.22);}
+  main{max-width:1220px;margin:0 auto;padding:22px 18px 60px;}
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:20px 22px;margin-bottom:18px;}
+  .card h2{margin:0 0 14px;font-size:15px;color:var(--navy);font-weight:700;}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;}
+  .field{display:flex;flex-direction:column;gap:5px;min-width:160px;flex:1;}
+  .field label{font-size:12px;color:var(--grey);font-weight:600;}
+  select,input[type=text],input[type=email],input[type=date],input[type=file]{padding:9px 10px;border:1px solid var(--border);border-radius:6px;font-size:13.5px;background:#fff;width:100%;}
+  button{background:var(--navy);color:#fff;border:none;padding:9px 16px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;}
+  button:hover{background:var(--navy-light);}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy);}
+  button.secondary:hover{background:#EEF0F6;}
+  button.danger{background:#fff;color:var(--bad);border:1px solid var(--bad);}
+  button.danger:hover{background:var(--bad-bg);}
+  button.sm{padding:5px 10px;font-size:12px;}
+  .stats{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px;}
+  .stat{flex:1;min-width:140px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px 16px;}
+  .stat .num{font-size:24px;font-weight:800;color:var(--navy);}
+  .stat.good .num{color:var(--good);}
+  .stat .lbl{font-size:11.5px;color:var(--grey);font-weight:600;text-transform:uppercase;letter-spacing:.3px;margin-top:2px;}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle;}
+  th{background:var(--grey-bg);color:var(--navy);font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;}
+  tr:hover td{background:#FAFAF7;}
+  .pill{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11.5px;font-weight:700;}
+  .pill.active{background:var(--good-bg);color:var(--good);}
+  .pill.leave{background:var(--warn-bg);color:var(--warn);}
+  .pill.relieved{background:var(--bad-bg);color:var(--bad);}
+  .avatar{width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--navy);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;}
+  .staff-cell{display:flex;align-items:center;gap:10px;}
+  .sub-tag{display:inline-block;background:#EEF0F6;color:var(--navy);padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;margin:1px 2px;}
+  .msg{padding:10px 14px;border-radius:7px;font-size:13px;margin-top:12px;}
+  .msg.ok{background:var(--good-bg);color:var(--good);}
+  .msg.err{background:var(--bad-bg);color:var(--bad);}
+  .toolbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;}
+  .modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.5);display:none;align-items:center;justify-content:center;z-index:1000;padding:16px;}
+  .modal-bg.open{display:flex;}
+  .modal{background:#fff;border-radius:12px;max-width:680px;width:100%;max-height:92vh;overflow-y:auto;padding:22px 24px;box-shadow:0 18px 45px rgba(0,0,0,.22);}
+  .modal h2{margin:0 0 16px;font-size:16px;color:var(--navy);display:flex;justify-content:space-between;align-items:center;}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;}
+  .photo-box{display:flex;align-items:center;gap:14px;margin-bottom:14px;padding:10px 12px;background:var(--grey-bg);border-radius:8px;}
+  .photo-preview{width:58px;height:58px;border-radius:50%;object-fit:cover;background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;overflow:hidden;}
+  .empty{text-align:center;padding:34px;color:var(--grey);font-size:13.5px;}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Staff Database</h1>
+    <div class="sub">Hindusthan Institute of Technology &mdash; Faculty &amp; Staff Directory</div>
+  </div>
+  <a class="back" href="/app">&larr; Back to Dashboard</a>
+</header>
+
+<main>
+  <div class="stats">
+    <div class="stat"><div class="num" id="stTotal">0</div><div class="lbl">Total Staff</div></div>
+    <div class="stat good"><div class="num" id="stActive">0</div><div class="lbl">Active</div></div>
+    <div class="stat"><div class="num" id="stAdvisors">0</div><div class="lbl">Class Advisors</div></div>
+    <div class="stat"><div class="num" id="stDepts">0</div><div class="lbl">Departments</div></div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar">
+      <div class="row" style="flex:1;min-width:260px;">
+        <div class="field" style="max-width:260px;">
+          <label>Search</label>
+          <input type="text" id="qInput" placeholder="Name, code, subject...">
+        </div>
+        <div class="field" style="max-width:180px;">
+          <label>Department</label>
+          <select id="deptFilter">
+            <option value="ALL">All Departments</option>
+            <option>CSE</option><option>AI&amp;DS</option><option>ECE</option>
+            <option>IT</option><option>AERO</option><option>MECH</option><option>S&amp;H</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button id="addBtn">+ Add Staff</button>
+        <button class="secondary" id="tplBtn">Excel Template</button>
+        <label style="display:inline-block;">
+          <input type="file" id="importFile" accept=".xlsx,.xls" style="display:none;">
+          <button type="button" class="secondary" onclick="document.getElementById('importFile').click()">Import Excel</button>
+        </label>
+        <button class="secondary" id="exportBtn">Export Excel</button>
+      </div>
+    </div>
+    <div id="pageMsg"></div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Staff</th>
+            <th>Code</th>
+            <th>Dept</th>
+            <th>Designation</th>
+            <th>Contact</th>
+            <th>Class Advisor</th>
+            <th>Subjects</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="staffBody"><tr><td colspan="9" class="empty">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<div class="modal-bg" id="staffModal">
+  <div class="modal">
+    <h2>
+      <span id="modalTitle">Add Staff</span>
+      <button type="button" class="secondary sm" onclick="closeModal()">Close</button>
+    </h2>
+    <input type="hidden" id="fId">
+    <div class="photo-box" id="photoBox" style="display:none;">
+      <div class="photo-preview" id="photoPrev">?</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input type="file" id="photoInput" accept=".jpg,.jpeg,.png,.webp" style="width:auto;">
+        <button type="button" class="secondary sm" id="uploadPhotoBtn">Upload Photo</button>
+        <button type="button" class="danger sm" id="delPhotoBtn">Remove</button>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label>Staff Code *</label><input type="text" id="fCode" placeholder="e.g. HIT-CSE-01"></div>
+      <div class="field"><label>Full Name *</label><input type="text" id="fName" placeholder="e.g. Dr. A. Kumar"></div>
+      <div class="field"><label>Department</label>
+        <select id="fDept">
+          <option value="">— Select —</option>
+          <option>CSE</option><option>AI&amp;DS</option><option>ECE</option>
+          <option>IT</option><option>AERO</option><option>MECH</option><option>S&amp;H</option>
+        </select>
+      </div>
+      <div class="field"><label>Designation</label>
+        <select id="fDesig">
+          <option>Assistant Professor</option><option>Associate Professor</option>
+          <option>Professor</option><option>HOD</option><option>Lab Technician</option><option>Admin Staff</option>
+        </select>
+      </div>
+      <div class="field"><label>Qualification</label><input type="text" id="fQual" placeholder="e.g. M.E., Ph.D."></div>
+      <div class="field"><label>Email</label><input type="email" id="fEmail" placeholder="name@hit.edu.in"></div>
+      <div class="field"><label>Phone</label><input type="text" id="fPhone" placeholder="10-digit mobile"></div>
+      <div class="field"><label>Joining Date</label><input type="date" id="fJoin"></div>
+      <div class="field"><label>Class Advisor (Section)</label><select id="fAdvisor"><option value="">— None —</option></select></div>
+      <div class="field"><label>Status</label>
+        <select id="fStatus"><option>Active</option><option>On Leave</option><option>Relieved</option></select>
+      </div>
+    </div>
+    <div class="field" style="margin-top:12px;">
+      <label>Handling Subjects (comma separated codes/names)</label>
+      <input type="text" id="fSubjects" placeholder="e.g. CS3401, CS3452">
+    </div>
+    <div id="modalMsg"></div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;">
+      <button type="button" class="secondary" onclick="closeModal()">Cancel</button>
+      <button type="button" id="saveStaffBtn">Save Staff</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let allStaff = [], sections = [];
+function esc(s){return String(s||"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
+function showMsg(elId, txt, ok=true){
+  const el = document.getElementById(elId);
+  el.innerHTML = txt ? `<div class="msg ${ok?'ok':'err'}">${esc(txt)}</div>` : "";
+}
+async function api(url, opts={}){
+  const r = await fetch(url, opts);
+  if(r.status === 401){ window.location.href = "/login"; return null; }
+  return r;
+}
+
+async function init(){
+  const me = await api("/api/auth/me");
+  if(!me) return;
+  const sRes = await api("/api/sections");
+  if(sRes && sRes.ok){
+    sections = await sRes.json();
+    document.getElementById("fAdvisor").innerHTML = `<option value="">— None —</option>` + sections.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join("");
+  }
+  await loadStaff();
+}
+
+async function loadStaff(){
+  const dept = document.getElementById("deptFilter").value;
+  const q = document.getElementById("qInput").value.trim();
+  const res = await api(`/api/staff?dept=${encodeURIComponent(dept)}&q=${encodeURIComponent(q)}`);
+  if(!res) return;
+  allStaff = await res.json();
+  renderStats();
+  renderTable();
+}
+
+function renderStats(){
+  document.getElementById("stTotal").textContent = allStaff.length;
+  document.getElementById("stActive").textContent = allStaff.filter(s=>s.status==="Active").length;
+  document.getElementById("stAdvisors").textContent = allStaff.filter(s=>s.advisor_section).length;
+  document.getElementById("stDepts").textContent = new Set(allStaff.map(s=>s.department).filter(Boolean)).size;
+}
+
+function renderTable(){
+  const tb = document.getElementById("staffBody");
+  if(!allStaff.length){
+    tb.innerHTML = `<tr><td colspan="9" class="empty">No staff records found. Click "+ Add Staff" or import from Excel.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = allStaff.map(s=>{
+    const ini = (s.name||"?").split(" ").map(w=>w[0]).join("").slice(0,2).toUpperCase();
+    const av = s.has_photo
+      ? `<img class="avatar" src="/api/staff/${encodeURIComponent(s.id)}/photo?t=${Date.now()}" alt="">`
+      : `<div class="avatar">${esc(ini)}</div>`;
+    const stCls = s.status==="Active"?"active":(s.status==="On Leave"?"leave":"relieved");
+    const subs = (s.subjects||[]).map(x=>`<span class="sub-tag">${esc(x)}</span>`).join("") || "<span style='color:#999'>—</span>";
+    return `<tr>
+      <td><div class="staff-cell">${av}<div><strong>${esc(s.name)}</strong><div style="font-size:11.5px;color:var(--grey)">${esc(s.qualification)}</div></div></div></td>
+      <td><strong>${esc(s.staff_code)}</strong></td>
+      <td>${esc(s.department||"—")}</td>
+      <td>${esc(s.designation||"—")}</td>
+      <td style="font-size:12px;">${esc(s.phone||"—")}<br><span style="color:var(--grey)">${esc(s.email||"")}</span></td>
+      <td>${s.advisor_section ? `<span class="sub-tag">${esc(s.advisor_section)}</span>` : "—"}</td>
+      <td>${subs}</td>
+      <td><span class="pill ${stCls}">${esc(s.status||"Active")}</span></td>
+      <td style="white-space:nowrap;">
+        <button class="secondary sm" onclick='openEdit(${JSON.stringify(s.id)})'>Edit</button>
+        <button class="danger sm" onclick='delStaff(${JSON.stringify(s.id)}, ${JSON.stringify(s.name)})'>Delete</button>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+function openModal(rec=null){
+  showMsg("modalMsg", "");
+  document.getElementById("modalTitle").textContent = rec ? "Edit Staff" : "Add Staff";
+  document.getElementById("fId").value = rec ? rec.id : "";
+  document.getElementById("fCode").value = rec ? rec.staff_code : "";
+  document.getElementById("fName").value = rec ? rec.name : "";
+  document.getElementById("fDept").value = rec ? rec.department : "";
+  document.getElementById("fDesig").value = rec ? rec.designation : "Assistant Professor";
+  document.getElementById("fQual").value = rec ? rec.qualification : "";
+  document.getElementById("fEmail").value = rec ? rec.email : "";
+  document.getElementById("fPhone").value = rec ? rec.phone : "";
+  document.getElementById("fJoin").value = rec ? rec.joining_date : "";
+  document.getElementById("fAdvisor").value = rec ? rec.advisor_section : "";
+  document.getElementById("fStatus").value = rec ? rec.status : "Active";
+  document.getElementById("fSubjects").value = rec ? (rec.subjects||[]).join(", ") : "";
+  const pbox = document.getElementById("photoBox");
+  if(rec){
+    pbox.style.display = "flex";
+    const prev = document.getElementById("photoPrev");
+    prev.innerHTML = rec.has_photo
+      ? `<img src="/api/staff/${encodeURIComponent(rec.id)}/photo?t=${Date.now()}" style="width:100%;height:100%;object-fit:cover;">`
+      : esc((rec.name||"?")[0].toUpperCase());
+  } else {
+    pbox.style.display = "none";
+  }
+  document.getElementById("staffModal").classList.add("open");
+}
+function closeModal(){ document.getElementById("staffModal").classList.remove("open"); }
+function openEdit(id){
+  const rec = allStaff.find(s=>s.id===id);
+  if(rec) openModal(rec);
+}
+
+document.getElementById("addBtn").onclick = () => openModal(null);
+document.getElementById("deptFilter").onchange = loadStaff;
+document.getElementById("qInput").oninput = () => { clearTimeout(window._qt); window._qt = setTimeout(loadStaff, 220); };
+
+document.getElementById("saveStaffBtn").onclick = async () => {
+  const payload = {
+    id: document.getElementById("fId").value,
+    staff_code: document.getElementById("fCode").value.trim(),
+    name: document.getElementById("fName").value.trim(),
+    department: document.getElementById("fDept").value,
+    designation: document.getElementById("fDesig").value,
+    qualification: document.getElementById("fQual").value.trim(),
+    email: document.getElementById("fEmail").value.trim(),
+    phone: document.getElementById("fPhone").value.trim(),
+    joining_date: document.getElementById("fJoin").value,
+    advisor_section: document.getElementById("fAdvisor").value,
+    status: document.getElementById("fStatus").value,
+    subjects: document.getElementById("fSubjects").value
+  };
+  const res = await api("/api/staff", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+  if(!res) return;
+  const d = await res.json();
+  if(!res.ok){ showMsg("modalMsg", d.error || "Save failed", false); return; }
+  closeModal();
+  showMsg("pageMsg", `Saved ${d.staff.name} (${d.staff.staff_code})`, true);
+  await loadStaff();
+};
+
+async function delStaff(id, name){
+  if(!confirm(`Delete staff "${name}"?`)) return;
+  const res = await api(`/api/staff/${encodeURIComponent(id)}`, {method:"DELETE"});
+  if(!res) return;
+  const d = await res.json();
+  if(!res.ok){ showMsg("pageMsg", d.error || "Delete failed", false); return; }
+  showMsg("pageMsg", `Deleted ${name}`, true);
+  await loadStaff();
+}
+
+document.getElementById("uploadPhotoBtn").onclick = async () => {
+  const sid = document.getElementById("fId").value;
+  const file = document.getElementById("photoInput").files[0];
+  if(!sid || !file){ showMsg("modalMsg", "Choose a photo first", false); return; }
+  const fd = new FormData(); fd.append("file", file);
+  const res = await api(`/api/staff/${encodeURIComponent(sid)}/photo`, {method:"POST", body:fd});
+  if(!res) return;
+  const d = await res.json();
+  if(!res.ok){ showMsg("modalMsg", d.error || "Photo upload failed", false); return; }
+  document.getElementById("photoPrev").innerHTML = `<img src="/api/staff/${encodeURIComponent(sid)}/photo?t=${Date.now()}" style="width:100%;height:100%;object-fit:cover;">`;
+  showMsg("modalMsg", "Photo uploaded", true);
+  loadStaff();
+};
+
+document.getElementById("delPhotoBtn").onclick = async () => {
+  const sid = document.getElementById("fId").value;
+  if(!sid) return;
+  await api(`/api/staff/${encodeURIComponent(sid)}/photo`, {method:"DELETE"});
+  document.getElementById("photoPrev").textContent = (document.getElementById("fName").value||"?")[0].toUpperCase();
+  showMsg("modalMsg", "Photo removed", true);
+  loadStaff();
+};
+
+document.getElementById("tplBtn").onclick = () => { window.location.href = "/api/staff/template"; };
+document.getElementById("exportBtn").onclick = () => {
+  const dept = document.getElementById("deptFilter").value;
+  window.location.href = `/api/staff/export?dept=${encodeURIComponent(dept)}`;
+};
+document.getElementById("importFile").onchange = async (e) => {
+  const f = e.target.files[0];
+  if(!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  const res = await api("/api/staff/import", {method:"POST", body:fd});
+  e.target.value = "";
+  if(!res) return;
+  const d = await res.json();
+  if(!res.ok){ showMsg("pageMsg", d.error || "Import failed", false); return; }
+  showMsg("pageMsg", `Imported: ${d.added} added, ${d.updated} updated (Total: ${d.total})`, true);
+  await loadStaff();
+};
+
+init();
+</script>
+</body>
+</html>
