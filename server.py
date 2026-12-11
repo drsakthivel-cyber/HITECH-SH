@@ -8,6 +8,7 @@ Run on Render: gunicorn server:app --bind 0.0.0.0:$PORT --workers 1 --threads 4
 """
 
 import json, os, re, io, datetime, hashlib, uuid, zipfile, logging, sqlite3, threading
+import time, base64, mimetypes, secrets, urllib.request, urllib.parse, urllib.error
 from pathlib import Path
 from functools import wraps
 from contextlib import contextmanager
@@ -143,6 +144,30 @@ if USE_POSTGRES:
             cur.execute("SELECT key FROM blob_store WHERE key LIKE %s ORDER BY key", (prefix.replace("%", r"\%") + "%",))
             return [r[0] for r in cur.fetchall()]
 
+    def db_restore_all(kv_items, blob_items, preserve_prefixes=("_system/",)):
+        """Atomically replace kv_store (except preserved system prefixes) and blob_store."""
+        with db_cursor(commit=True) as cur:
+            if preserve_prefixes:
+                conds = " AND ".join("key NOT LIKE %s" for _ in preserve_prefixes)
+                params = [p.replace("%", r"\%") + "%" for p in preserve_prefixes]
+                cur.execute(f"DELETE FROM kv_store WHERE {conds}", params)
+            else:
+                cur.execute("DELETE FROM kv_store")
+            cur.execute("DELETE FROM blob_store")
+            for k, v in kv_items.items():
+                if any(k.startswith(p) for p in preserve_prefixes):
+                    continue
+                cur.execute("""
+                    INSERT INTO kv_store (key, value, updated_at) VALUES (%s, %s, now())
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+                """, (k, PgJson(v)))
+            for k, (content, ctype) in blob_items.items():
+                cur.execute("""
+                    INSERT INTO blob_store (key, content, content_type, updated_at) VALUES (%s, %s, %s, now())
+                    ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content,
+                        content_type = EXCLUDED.content_type, updated_at = now()
+                """, (k, psycopg2.Binary(content), ctype))
+
 else:
     # Local development fallback: SQLite in local_data.db when DATABASE_URL is not set.
     _SQLITE_PATH = str(Path(__file__).parent / "local_data.db")
@@ -247,6 +272,33 @@ else:
             esc_p = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             cur.execute("SELECT key FROM blob_store WHERE key LIKE ? ESCAPE '\\' ORDER BY key", (esc_p,))
             return [r[0] for r in cur.fetchall()]
+
+    def db_restore_all(kv_items, blob_items, preserve_prefixes=("_system/",)):
+        """Atomically replace kv_store (except preserved system prefixes) and blob_store."""
+        with db_cursor(commit=True) as cur:
+            if preserve_prefixes:
+                conds = " AND ".join("key NOT LIKE ? ESCAPE '\\'" for _ in preserve_prefixes)
+                params = [
+                    p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                    for p in preserve_prefixes
+                ]
+                cur.execute(f"DELETE FROM kv_store WHERE {conds}", params)
+            else:
+                cur.execute("DELETE FROM kv_store")
+            cur.execute("DELETE FROM blob_store")
+            for k, v in kv_items.items():
+                if any(k.startswith(p) for p in preserve_prefixes):
+                    continue
+                cur.execute("""
+                    INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, datetime('now'))
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+                """, (k, json.dumps(v, ensure_ascii=False)))
+            for k, (content, ctype) in blob_items.items():
+                cur.execute("""
+                    INSERT INTO blob_store (key, content, content_type, updated_at) VALUES (?, ?, ?, datetime('now'))
+                    ON CONFLICT(key) DO UPDATE SET content = excluded.content,
+                        content_type = excluded.content_type, updated_at = datetime('now')
+                """, (k, sqlite3.Binary(content), ctype))
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 # NOTE: these Path objects are now only used to build *keys* into kv_store (via
@@ -425,35 +477,594 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["PERMANENT_SESSION_LIFETIME"] = datetime.timedelta(hours=12)
 
 # ══════════════════════════════════════════════════════════════════════════════
-# LOCAL BACKUP — manual "Download ZIP" only.
-# Earlier versions of this app pushed data to GitHub/Google Drive on every save,
-# to work around Render's free-tier disk being wiped on restart. Running locally
-# with a real Postgres database, that problem doesn't exist — Postgres persists
-# on its own — so all that cloud-sync complexity has been removed. What's left
-# is a simple "export everything to a ZIP" you can trigger manually (Admin Panel)
-# any time you want an offline copy, e.g. before a Windows update or on a USB
-# drive for extra peace of mind.
-#
-# background_backup() is kept as a callable no-op (rather than removing it and
-# every call site) since dozens of save/upload endpoints throughout this file
-# call it after a write — it's simply inert now that there's nothing to push
-# anywhere. Postgres already has the data as soon as save_json()/db_set() return.
+# AUTO-BACKUP (GOOGLE DRIVE / APPS SCRIPT / LOCAL SYNC FOLDER) & FULL RESTORE
+# Every write endpoint calls background_backup(label). When auto-backup is
+# enabled in Admin Panel, edits are debounced and a complete ZIP snapshot of
+# kv_store + blob_store is uploaded to Google Drive (via OAuth 2.0 or Apps
+# Script webhook) and/or saved to a local folder (e.g. Google Drive Desktop).
 # ══════════════════════════════════════════════════════════════════════════════
-def background_backup(label="auto"):
-    pass
+BACKUP_CONFIG_KEY  = "_system/backup_config.json"
+BACKUP_HISTORY_KEY = "_system/backup_history.json"
+_KNOWN_BLOB_PREFIXES = ("logos/", "student_photos/", "staff_photos/", "iqac/", "hr/")
+
+_backup_lock = threading.Lock()
+_backup_state = {
+    "pending": False,
+    "last_label": "",
+    "last_change_ts": 0.0,
+    "running": False,
+}
+_oauth_states = {}  # state_token -> {"created_at": ts, "redirect_uri": url}
+_scheduler_started = False
+_scheduler_start_lock = threading.Lock()
+
+def _default_backup_config():
+    return {
+        "auto_enabled": False,
+        "mode": "gdrive_oauth",  # "gdrive_oauth" | "apps_script" | "local_folder" | "none"
+        "debounce_seconds": 45,
+        "interval_hours": 24,
+        "keep_count": 20,
+        "local_folder": os.environ.get("BACKUP_LOCAL_DIR", "").strip(),
+        "also_save_local": False,
+        "gdrive_client_id": os.environ.get("GDRIVE_CLIENT_ID", "").strip(),
+        "gdrive_client_secret": os.environ.get("GDRIVE_CLIENT_SECRET", "").strip(),
+        "gdrive_refresh_token": os.environ.get("GDRIVE_REFRESH_TOKEN", "").strip(),
+        "gdrive_access_token": "",
+        "gdrive_token_expiry": 0,
+        "gdrive_email": "",
+        "gdrive_folder_name": os.environ.get("GDRIVE_FOLDER_NAME", "HIT_Attendance_Backups").strip() or "HIT_Attendance_Backups",
+        "gdrive_folder_id": os.environ.get("GDRIVE_FOLDER_ID", "").strip(),
+        "apps_script_url": os.environ.get("GDRIVE_APPS_SCRIPT_URL", "").strip(),
+        "apps_script_secret": os.environ.get("GDRIVE_APPS_SCRIPT_SECRET", "").strip(),
+        "last_success_ts": 0.0,
+        "last_error": "",
+    }
+
+def get_backup_config():
+    cfg = _default_backup_config()
+    saved = db_get(BACKUP_CONFIG_KEY, {})
+    if isinstance(saved, dict):
+        for k, v in saved.items():
+            if v is not None and v != "":
+                cfg[k] = v
+            elif k in ("auto_enabled", "also_save_local"):
+                cfg[k] = bool(v)
+            elif k in ("debounce_seconds", "interval_hours", "keep_count", "gdrive_token_expiry", "last_success_ts"):
+                cfg[k] = v
+            elif k == "mode" and v:
+                cfg[k] = v
+    return cfg
+
+def save_backup_config(cfg):
+    db_set(BACKUP_CONFIG_KEY, cfg)
+
+def get_backup_history():
+    hist = db_get(BACKUP_HISTORY_KEY, [])
+    return hist if isinstance(hist, list) else []
+
+def _append_backup_history(entry):
+    hist = get_backup_history()
+    hist.insert(0, entry)
+    db_set(BACKUP_HISTORY_KEY, hist[:25])
+
+def _http_json(url, method="GET", data_bytes=None, headers=None, timeout=60):
+    req = urllib.request.Request(url, data=data_bytes, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            ctype = resp.headers.get("Content-Type", "")
+            if "json" in ctype or raw.lstrip().startswith((b"{", b"[")):
+                return json.loads(raw.decode("utf-8"))
+            return {"raw": raw}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {e.code}: {err_body[:400]}")
+
+def _http_bytes(url, headers=None, timeout=120):
+    req = urllib.request.Request(url, method="GET", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {e.code}: {err_body[:400]}")
+
+def _gdrive_get_access_token(cfg):
+    if not cfg.get("gdrive_refresh_token"):
+        raise RuntimeError("Google Drive is not connected yet. Click 'Connect Google Drive' in Admin Panel.")
+    if not cfg.get("gdrive_client_id") or not cfg.get("gdrive_client_secret"):
+        raise RuntimeError("Google OAuth Client ID and Client Secret are required.")
+    now = time.time()
+    if cfg.get("gdrive_access_token") and now < float(cfg.get("gdrive_token_expiry") or 0) - 60:
+        return cfg["gdrive_access_token"]
+    body = urllib.parse.urlencode({
+        "client_id": cfg["gdrive_client_id"],
+        "client_secret": cfg["gdrive_client_secret"],
+        "refresh_token": cfg["gdrive_refresh_token"],
+        "grant_type": "refresh_token",
+    }).encode("utf-8")
+    try:
+        tok = _http_json(
+            "https://oauth2.googleapis.com/token",
+            method="POST",
+            data_bytes=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=30,
+        )
+    except RuntimeError as e:
+        if "invalid_grant" in str(e):
+            cfg["gdrive_access_token"] = ""
+            cfg["gdrive_token_expiry"] = 0
+            save_backup_config(cfg)
+            raise RuntimeError("Google Drive token expired or revoked (invalid_grant). Please reconnect Google Drive.")
+        raise
+    cfg["gdrive_access_token"] = tok["access_token"]
+    cfg["gdrive_token_expiry"] = now + int(tok.get("expires_in", 3600))
+    save_backup_config(cfg)
+    return cfg["gdrive_access_token"]
+
+def _gdrive_ensure_folder(token, cfg):
+    headers = {"Authorization": f"Bearer {token}"}
+    fid = (cfg.get("gdrive_folder_id") or "").strip()
+    if fid:
+        try:
+            meta = _http_json(
+                f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(fid)}?fields=id,name,trashed,mimeType",
+                headers=headers,
+            )
+            if not meta.get("trashed") and meta.get("mimeType") == "application/vnd.google-apps.folder":
+                return fid
+        except Exception:
+            pass
+    folder_name = (cfg.get("gdrive_folder_name") or "HIT_Attendance_Backups").strip() or "HIT_Attendance_Backups"
+    safe_q_name = folder_name.replace("\\", "\\\\").replace("'", "\\'")
+    q = f"mimeType='application/vnd.google-apps.folder' and name='{safe_q_name}' and trashed=false"
+    res = _http_json(
+        f"https://www.googleapis.com/drive/v3/files?q={urllib.parse.quote(q)}&fields=files(id,name)&pageSize=5",
+        headers=headers,
+    )
+    files = res.get("files") or []
+    if files:
+        fid = files[0]["id"]
+    else:
+        created = _http_json(
+            "https://www.googleapis.com/drive/v3/files?fields=id,name",
+            method="POST",
+            data_bytes=json.dumps({
+                "name": folder_name,
+                "mimeType": "application/vnd.google-apps.folder",
+            }).encode("utf-8"),
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        fid = created["id"]
+    cfg["gdrive_folder_id"] = fid
+    save_backup_config(cfg)
+    return fid
+
+def _gdrive_list_backups(cfg):
+    token = _gdrive_get_access_token(cfg)
+    fid = _gdrive_ensure_folder(token, cfg)
+    q = f"'{fid}' in parents and trashed=false and name contains 'HIT_Backup_'"
+    url = (
+        "https://www.googleapis.com/drive/v3/files?"
+        + urllib.parse.urlencode({
+            "q": q,
+            "orderBy": "createdTime desc",
+            "pageSize": 50,
+            "fields": "files(id,name,size,createdTime,webViewLink)",
+        })
+    )
+    res = _http_json(url, headers={"Authorization": f"Bearer {token}"})
+    out = []
+    for f in res.get("files") or []:
+        out.append({
+            "source": "gdrive_oauth",
+            "id": f.get("id"),
+            "name": f.get("name"),
+            "size": int(f.get("size") or 0),
+            "created_at": f.get("createdTime") or "",
+            "url": f.get("webViewLink") or "",
+        })
+    return out
+
+def _gdrive_upload_zip(cfg, filename, zip_bytes):
+    token = _gdrive_get_access_token(cfg)
+    fid = _gdrive_ensure_folder(token, cfg)
+    boundary = f"----HITBackupBoundary{uuid.uuid4().hex}"
+    meta_part = json.dumps({"name": filename, "parents": [fid]}).encode("utf-8")
+    body = (
+        f"--{boundary}\r\n"
+        f"Content-Type: application/json; charset=UTF-8\r\n\r\n"
+    ).encode("utf-8") + meta_part + (
+        f"\r\n--{boundary}\r\n"
+        f"Content-Type: application/zip\r\n\r\n"
+    ).encode("utf-8") + zip_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    uploaded = _http_json(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,createdTime,webViewLink",
+        method="POST",
+        data_bytes=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": f"multipart/related; boundary={boundary}",
+        },
+        timeout=120,
+    )
+    keep = max(1, int(cfg.get("keep_count") or 20))
+    try:
+        all_files = _gdrive_list_backups(cfg)
+        for old in all_files[keep:]:
+            if old.get("id"):
+                _http_json(
+                    f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(old['id'])}",
+                    method="DELETE",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+    except Exception as e:
+        log.warning(f"Drive old-backup prune warning: {e}")
+    return uploaded
+
+def _gdrive_download_file(cfg, file_id):
+    token = _gdrive_get_access_token(cfg)
+    return _http_bytes(
+        f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?alt=media",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=120,
+    )
+
+def _apps_script_call(cfg, payload):
+    url = (cfg.get("apps_script_url") or "").strip()
+    if not url:
+        raise RuntimeError("Google Apps Script Web App URL is not configured.")
+    body = json.dumps({
+        **payload,
+        "secret": cfg.get("apps_script_secret") or "",
+        "folder_name": (cfg.get("gdrive_folder_name") or "HIT_Attendance_Backups").strip() or "HIT_Attendance_Backups",
+    }).encode("utf-8")
+    res = _http_json(url, method="POST", data_bytes=body, headers={"Content-Type": "application/json"}, timeout=120)
+    if isinstance(res, dict) and res.get("error"):
+        raise RuntimeError(res["error"])
+    return res
+
+def _apps_script_upload_zip(cfg, filename, zip_bytes):
+    return _apps_script_call(cfg, {
+        "action": "upload",
+        "filename": filename,
+        "data_b64": base64.b64encode(zip_bytes).decode("ascii"),
+        "keep_count": max(1, int(cfg.get("keep_count") or 20)),
+    })
+
+def _apps_script_list_backups(cfg):
+    res = _apps_script_call(cfg, {"action": "list"})
+    out = []
+    for f in (res.get("files") or []):
+        out.append({
+            "source": "apps_script",
+            "id": f.get("id"),
+            "name": f.get("name"),
+            "size": int(f.get("size") or 0),
+            "created_at": f.get("created_at") or "",
+            "url": f.get("url") or "",
+        })
+    return out
+
+def _apps_script_download_file(cfg, file_id):
+    res = _apps_script_call(cfg, {"action": "download", "file_id": file_id})
+    b64 = res.get("data_b64")
+    if not b64:
+        raise RuntimeError("Apps Script did not return backup file content.")
+    return base64.b64decode(b64)
+
+def _local_folder_upload_zip(folder_path, filename, zip_bytes, keep_count):
+    folder = Path(folder_path).expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / filename
+    tmp_path = folder / f".{filename}.{uuid.uuid4().hex[:8]}.tmp"
+    tmp_path.write_bytes(zip_bytes)
+    os.replace(tmp_path, target)
+    keep = max(1, int(keep_count or 20))
+    zips = sorted(
+        [p for p in folder.glob("HIT_Backup_*.zip") if p.is_file()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for old in zips[keep:]:
+        try:
+            old.unlink()
+        except Exception:
+            pass
+    return str(target)
+
+def _local_folder_list_backups(folder_path):
+    if not folder_path:
+        return []
+    folder = Path(folder_path).expanduser()
+    if not folder.exists() or not folder.is_dir():
+        return []
+    zips = sorted(
+        [p for p in folder.glob("HIT_Backup_*.zip") if p.is_file()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )[:50]
+    out = []
+    for p in zips:
+        st = p.stat()
+        out.append({
+            "source": "local_folder",
+            "id": p.name,
+            "name": p.name,
+            "size": st.st_size,
+            "created_at": datetime.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+            "url": "",
+        })
+    return out
+
+def _local_folder_read_file(folder_path, filename):
+    if not folder_path:
+        raise RuntimeError("Local backup folder is not configured.")
+    safe_name = Path(filename).name
+    if safe_name != filename or not safe_name.endswith(".zip"):
+        raise RuntimeError("Invalid backup filename.")
+    target = Path(folder_path).expanduser() / safe_name
+    if not target.is_file():
+        raise RuntimeError("Backup file not found in local folder.")
+    return target.read_bytes()
 
 def build_backup_zip():
-    """Build a ZIP of everything in Postgres, in memory — used by the manual
-    'Download Backup ZIP' button in the Admin Panel."""
+    """Build a ZIP of all application data (kv_store + blob_store, excluding internal _system/ config)."""
     buf = io.BytesIO()
+    blob_meta = {}
+    kv_count = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for key, value in db_all().items():
+            if key.startswith("_system/"):
+                continue
             zf.writestr(f"data/{key}", json.dumps(value, ensure_ascii=False, indent=2))
+            kv_count += 1
         for key in blob_list(""):
-            content, _ctype = blob_get(key)
+            res = blob_get(key)
+            if not res:
+                continue
+            content, ctype = res
             zf.writestr(f"data/{key}", content)
+            blob_meta[key] = ctype
+        zf.writestr("data/_blob_meta.json", json.dumps(blob_meta, ensure_ascii=False, indent=2))
+        zf.writestr("data/_backup_info.json", json.dumps({
+            "app": "HIT Attendance & Marks System",
+            "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            "kv_count": kv_count,
+            "blob_count": len(blob_meta),
+        }, indent=2))
     buf.seek(0)
     return buf.read()
+
+def _guess_mime_from_bytes(key, raw):
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if raw[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if raw[:4] == b"%PDF":
+        return "application/pdf"
+    if raw[:4] in (b"GIF8",):
+        return "image/gif"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    guessed, _ = mimetypes.guess_type(key)
+    return guessed or "application/octet-stream"
+
+def _save_pre_restore_snapshot():
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    snap_bytes = build_backup_zip()
+    for base_dir in (BASE / "pre_restore_backups", Path("/tmp/hit_pre_restore_backups")):
+        try:
+            base_dir.mkdir(parents=True, exist_ok=True)
+            out = base_dir / f"PreRestore_{ts}.zip"
+            out.write_bytes(snap_bytes)
+            return str(out)
+        except Exception:
+            continue
+    return ""
+
+def restore_from_zip_bytes(zip_bytes, source_desc="upload"):
+    """Validate and atomically restore kv_store + blob_store from a backup ZIP."""
+    if not zip_bytes:
+        raise ValueError("Backup file is empty.")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
+    except zipfile.BadZipFile:
+        raise ValueError("Invalid ZIP file. Please choose a valid HIT_Backup_*.zip file.")
+
+    with zf:
+        bad = zf.testzip()
+        if bad is not None:
+            raise ValueError(f"Corrupted file inside ZIP archive: {bad}")
+
+        entries = {}
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            norm = info.filename.replace("\\", "/").lstrip("/")
+            if norm.startswith("data/"):
+                rel = norm[5:]
+            else:
+                rel = norm
+            if not rel or ".." in rel.split("/") or rel.startswith("/"):
+                continue
+            entries[rel] = zf.read(info.filename)
+
+        if not entries:
+            raise ValueError("No data records found inside this ZIP.")
+
+        blob_meta = {}
+        if "_blob_meta.json" in entries:
+            try:
+                loaded_meta = json.loads(entries["_blob_meta.json"].decode("utf-8"))
+                if isinstance(loaded_meta, dict):
+                    blob_meta = loaded_meta
+            except Exception:
+                blob_meta = {}
+
+        kv_items = {}
+        blob_items = {}
+        for rel, raw in entries.items():
+            if rel in ("_blob_meta.json", "_backup_info.json") or rel.startswith("_system/"):
+                continue
+            if rel in blob_meta:
+                blob_items[rel] = (raw, blob_meta[rel] or _guess_mime_from_bytes(rel, raw))
+            elif any(rel.startswith(p) for p in _KNOWN_BLOB_PREFIXES):
+                blob_items[rel] = (raw, _guess_mime_from_bytes(rel, raw))
+            elif rel.endswith(".json"):
+                try:
+                    kv_items[rel] = json.loads(raw.decode("utf-8"))
+                except Exception as e:
+                    raise ValueError(f"Corrupted JSON record '{rel}': {e}")
+            else:
+                # Fallback: try JSON, otherwise treat as binary blob
+                try:
+                    kv_items[rel] = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    blob_items[rel] = (raw, _guess_mime_from_bytes(rel, raw))
+
+        if not kv_items:
+            raise ValueError("Backup ZIP does not contain any valid database records (kv_store).")
+
+    pre_snap = _save_pre_restore_snapshot()
+    db_restore_all(kv_items, blob_items, preserve_prefixes=("_system/",))
+    _append_backup_history({
+        "type": "restore",
+        "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+        "trigger": source_desc,
+        "status": "ok",
+        "filename": source_desc,
+        "size": len(zip_bytes),
+        "message": f"Restored {len(kv_items)} JSON records and {len(blob_items)} binary files.",
+    })
+    log.info(f"Database restored from {source_desc}: {len(kv_items)} kv, {len(blob_items)} blobs.")
+    return {
+        "kv_restored": len(kv_items),
+        "blobs_restored": len(blob_items),
+        "pre_restore_snapshot": pre_snap,
+    }
+
+def execute_backup(trigger="manual"):
+    """Build a backup ZIP and push it to configured cloud/local destinations."""
+    with _backup_lock:
+        _backup_state["running"] = True
+        try:
+            cfg = get_backup_config()
+            mode = cfg.get("mode") or "none"
+            local_dir = (cfg.get("local_folder") or "").strip()
+            also_local = bool(cfg.get("also_save_local"))
+            if mode == "none" and not (also_local and local_dir):
+                raise RuntimeError("No backup destination configured. Select Google Drive or a Local Folder first.")
+
+            zip_bytes = build_backup_zip()
+            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"HIT_Backup_{ts}.zip"
+            destinations = []
+
+            if mode == "gdrive_oauth":
+                res = _gdrive_upload_zip(cfg, filename, zip_bytes)
+                destinations.append(f"Google Drive ({res.get('name', filename)})")
+            elif mode == "apps_script":
+                _apps_script_upload_zip(cfg, filename, zip_bytes)
+                destinations.append("Google Drive (Apps Script)")
+            elif mode == "local_folder":
+                if not local_dir:
+                    raise RuntimeError("Local backup folder path is empty.")
+                _local_folder_upload_zip(local_dir, filename, zip_bytes, cfg.get("keep_count", 20))
+                destinations.append(f"Folder ({local_dir})")
+
+            if mode != "local_folder" and also_local and local_dir:
+                _local_folder_upload_zip(local_dir, filename, zip_bytes, cfg.get("keep_count", 20))
+                destinations.append(f"Folder ({local_dir})")
+
+            cfg = get_backup_config()
+            cfg["last_success_ts"] = time.time()
+            cfg["last_error"] = ""
+            save_backup_config(cfg)
+
+            entry = {
+                "type": "backup",
+                "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+                "trigger": trigger,
+                "status": "ok",
+                "filename": filename,
+                "size": len(zip_bytes),
+                "message": "Saved to " + " + ".join(destinations),
+            }
+            _append_backup_history(entry)
+            log.info(f"Backup OK [{trigger}]: {filename} ({len(zip_bytes)} bytes) -> {', '.join(destinations)}")
+            return {"ok": True, **entry}
+        except Exception as e:
+            err = str(e)
+            log.warning(f"Backup failed [{trigger}]: {err}")
+            try:
+                cfg = get_backup_config()
+                cfg["last_error"] = err
+                save_backup_config(cfg)
+                _append_backup_history({
+                    "type": "backup",
+                    "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+                    "trigger": trigger,
+                    "status": "error",
+                    "filename": "",
+                    "size": 0,
+                    "message": err,
+                })
+            except Exception:
+                pass
+            return {"ok": False, "error": err}
+        finally:
+            _backup_state["running"] = False
+
+def _backup_scheduler_loop():
+    while True:
+        time.sleep(10)
+        try:
+            cfg = get_backup_config()
+            if not cfg.get("auto_enabled"):
+                continue
+            mode = cfg.get("mode") or "none"
+            local_dir = (cfg.get("local_folder") or "").strip()
+            if mode == "none" and not (cfg.get("also_save_local") and local_dir):
+                continue
+
+            now = time.time()
+            debounce = max(10, int(cfg.get("debounce_seconds") or 45))
+            if _backup_state["pending"] and (now - _backup_state["last_change_ts"] >= debounce):
+                label = _backup_state["last_label"] or "change"
+                _backup_state["pending"] = False
+                execute_backup(trigger=f"auto:{label}")
+                continue
+
+            interval_h = float(cfg.get("interval_hours") or 0)
+            last_ok = float(cfg.get("last_success_ts") or 0)
+            if interval_h > 0 and (now - last_ok >= interval_h * 3600):
+                execute_backup(trigger="scheduled")
+        except Exception as e:
+            log.warning(f"Backup scheduler tick error: {e}")
+
+def start_backup_scheduler():
+    global _scheduler_started
+    with _scheduler_start_lock:
+        if _scheduler_started:
+            return
+        # Avoid starting twice in Flask's outer reloader process
+        if os.environ.get("FLASK_DEBUG") == "1" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+            return
+        t = threading.Thread(target=_backup_scheduler_loop, daemon=True, name="hit-auto-backup")
+        t.start()
+        _scheduler_started = True
+
+start_backup_scheduler()
+
+def background_backup(label="auto"):
+    """Mark data as changed so the debounced auto-backup worker uploads a fresh ZIP."""
+    _backup_state["pending"] = True
+    _backup_state["last_label"] = label
+    _backup_state["last_change_ts"] = time.time()
 
 # ══════════════════════════════════════════════════════════════════════════════
 # STATIC ROUTES
@@ -844,13 +1455,40 @@ def change_password(uname):
     return jsonify({"ok": True})
 
 # ══════════════════════════════════════════════════════════════════════════════
-# BACKUP — manual local ZIP download only (see comment above build_backup_zip
-# for why the old GitHub/Drive sync was removed).
+# BACKUP & RESTORE ENDPOINTS (ZIP download, Google Drive OAuth, Apps Script,
+# Local Folder sync, Cloud backup list, and atomic ZIP/Cloud Restore)
 # ══════════════════════════════════════════════════════════════════════════════
+def _public_backup_config(cfg):
+    cb_url = ""
+    try:
+        cb_url = request.url_root.rstrip("/") + "/api/backup/gdrive/callback"
+    except RuntimeError:
+        pass
+    return {
+        "auto_enabled": bool(cfg.get("auto_enabled")),
+        "mode": cfg.get("mode") or "gdrive_oauth",
+        "debounce_seconds": int(cfg.get("debounce_seconds") or 45),
+        "interval_hours": float(cfg.get("interval_hours") or 24),
+        "keep_count": int(cfg.get("keep_count") or 20),
+        "local_folder": cfg.get("local_folder") or "",
+        "also_save_local": bool(cfg.get("also_save_local")),
+        "gdrive_client_id": cfg.get("gdrive_client_id") or "",
+        "has_client_secret": bool(cfg.get("gdrive_client_secret")),
+        "gdrive_connected": bool(cfg.get("gdrive_refresh_token")),
+        "gdrive_email": cfg.get("gdrive_email") or "",
+        "gdrive_folder_name": cfg.get("gdrive_folder_name") or "HIT_Attendance_Backups",
+        "gdrive_folder_id": cfg.get("gdrive_folder_id") or "",
+        "apps_script_url": cfg.get("apps_script_url") or "",
+        "has_apps_script_secret": bool(cfg.get("apps_script_secret")),
+        "last_success_ts": cfg.get("last_success_ts") or 0,
+        "last_error": cfg.get("last_error") or "",
+        "callback_url": cb_url,
+    }
+
 @app.route("/api/backup/download")
 @admin_required
 def backup_download():
-    """Download all data (everything in Postgres) as a ZIP right now."""
+    """Download all data (everything in DB) as a ZIP right now."""
     zip_bytes = build_backup_zip()
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     return send_file(
@@ -863,14 +1501,241 @@ def backup_download():
 @app.route("/api/backup/status")
 @admin_required
 def backup_status():
-    """Simple sanity-check view of what's currently in the database."""
+    """Sanity-check view of what's currently in the database + auto-backup status."""
+    cfg = get_backup_config()
     return jsonify({
         "students": db_exists("students.json"),
         "attendance_files": len(db_list_keys("attendance/")),
         "marks_files": len(db_list_keys("marks/")),
         "endsem_files": len(db_list_keys("endsem/")),
         "student_profiles": len(load_json(PROFILES_FILE, {})) if db_exists("student_profiles.json") else 0,
+        "blob_files": len(blob_list("")),
+        "auto_enabled": bool(cfg.get("auto_enabled")),
+        "mode": cfg.get("mode") or "gdrive_oauth",
+        "gdrive_connected": bool(cfg.get("gdrive_refresh_token")),
+        "gdrive_email": cfg.get("gdrive_email") or "",
+        "pending": bool(_backup_state.get("pending")),
+        "running": bool(_backup_state.get("running")),
+        "last_success_ts": cfg.get("last_success_ts") or 0,
+        "last_error": cfg.get("last_error") or "",
     })
+
+@app.route("/api/backup/config", methods=["GET"])
+@admin_required
+def backup_config_get():
+    cfg = get_backup_config()
+    return jsonify({
+        "config": _public_backup_config(cfg),
+        "history": get_backup_history(),
+    })
+
+@app.route("/api/backup/config", methods=["POST"])
+@admin_required
+def backup_config_save():
+    body = request.get_json(force=True) or {}
+    cfg = get_backup_config()
+
+    if "auto_enabled" in body:
+        cfg["auto_enabled"] = bool(body["auto_enabled"])
+    if body.get("mode") in ("gdrive_oauth", "apps_script", "local_folder", "none"):
+        cfg["mode"] = body["mode"]
+    if "debounce_seconds" in body:
+        cfg["debounce_seconds"] = max(10, min(3600, int(body["debounce_seconds"] or 45)))
+    if "interval_hours" in body:
+        cfg["interval_hours"] = max(0.0, min(720.0, float(body["interval_hours"] or 0)))
+    if "keep_count" in body:
+        cfg["keep_count"] = max(1, min(200, int(body["keep_count"] or 20)))
+    if "local_folder" in body:
+        cfg["local_folder"] = str(body["local_folder"] or "").strip()
+    if "also_save_local" in body:
+        cfg["also_save_local"] = bool(body["also_save_local"])
+    if "gdrive_client_id" in body:
+        cfg["gdrive_client_id"] = str(body["gdrive_client_id"] or "").strip()
+    if "gdrive_client_secret" in body and str(body["gdrive_client_secret"]).strip():
+        cfg["gdrive_client_secret"] = str(body["gdrive_client_secret"]).strip()
+    if "gdrive_folder_name" in body:
+        new_fn = str(body["gdrive_folder_name"] or "").strip() or "HIT_Attendance_Backups"
+        if new_fn != cfg.get("gdrive_folder_name"):
+            cfg["gdrive_folder_id"] = ""
+        cfg["gdrive_folder_name"] = new_fn
+    if "gdrive_folder_id" in body:
+        cfg["gdrive_folder_id"] = str(body["gdrive_folder_id"] or "").strip()
+    if "apps_script_url" in body:
+        cfg["apps_script_url"] = str(body["apps_script_url"] or "").strip()
+    if "apps_script_secret" in body and str(body["apps_script_secret"]).strip():
+        cfg["apps_script_secret"] = str(body["apps_script_secret"]).strip()
+
+    cfg["last_error"] = ""
+    save_backup_config(cfg)
+    return jsonify({"ok": True, "config": _public_backup_config(cfg)})
+
+@app.route("/api/backup/run-now", methods=["POST"])
+@admin_required
+def backup_run_now():
+    res = execute_backup(trigger="manual")
+    status = 200 if res.get("ok") else 400
+    return jsonify({**res, "history": get_backup_history()}), status
+
+@app.route("/api/backup/gdrive/auth")
+@admin_required
+def backup_gdrive_auth():
+    cfg = get_backup_config()
+    if not cfg.get("gdrive_client_id") or not cfg.get("gdrive_client_secret"):
+        return redirect("/?tab=admin&gdrive_err=" + urllib.parse.quote("Enter Google OAuth Client ID & Secret and click Save Settings first."))
+    state = secrets.token_urlsafe(24)
+    redirect_uri = request.url_root.rstrip("/") + "/api/backup/gdrive/callback"
+    now = time.time()
+    # Prune expired states (>15 min)
+    for k in list(_oauth_states.keys()):
+        if now - _oauth_states[k]["created_at"] > 900:
+            _oauth_states.pop(k, None)
+    _oauth_states[state] = {"created_at": now, "redirect_uri": redirect_uri}
+    params = urllib.parse.urlencode({
+        "client_id": cfg["gdrive_client_id"],
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "https://www.googleapis.com/auth/drive.file",
+        "access_type": "offline",
+        "prompt": "consent",
+        "state": state,
+    })
+    return redirect("https://accounts.google.com/o/oauth2/v2/auth?" + params)
+
+@app.route("/api/backup/gdrive/callback")
+def backup_gdrive_callback():
+    if session.get("role") != "admin":
+        return redirect("/login")
+    err = request.args.get("error")
+    if err:
+        return redirect("/?tab=admin&gdrive_err=" + urllib.parse.quote(f"Google authorization cancelled/failed: {err}"))
+    code = request.args.get("code", "")
+    state = request.args.get("state", "")
+    state_info = _oauth_states.pop(state, None)
+    if not code or not state_info:
+        return redirect("/?tab=admin&gdrive_err=" + urllib.parse.quote("Invalid or expired OAuth state. Please try connecting again."))
+
+    cfg = get_backup_config()
+    try:
+        body = urllib.parse.urlencode({
+            "code": code,
+            "client_id": cfg["gdrive_client_id"],
+            "client_secret": cfg["gdrive_client_secret"],
+            "redirect_uri": state_info["redirect_uri"],
+            "grant_type": "authorization_code",
+        }).encode("utf-8")
+        tok = _http_json(
+            "https://oauth2.googleapis.com/token",
+            method="POST",
+            data_bytes=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=30,
+        )
+        refresh_tok = tok.get("refresh_token") or cfg.get("gdrive_refresh_token")
+        if not refresh_tok:
+            raise RuntimeError("Google did not return a refresh token. Remove app access in Google Account permissions and reconnect.")
+        cfg["gdrive_refresh_token"] = refresh_tok
+        cfg["gdrive_access_token"] = tok.get("access_token", "")
+        cfg["gdrive_token_expiry"] = time.time() + int(tok.get("expires_in", 3600))
+        cfg["last_error"] = ""
+        # Best-effort lookup of Drive user email and ensure folder exists
+        try:
+            about = _http_json(
+                "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)",
+                headers={"Authorization": f"Bearer {cfg['gdrive_access_token']}"},
+            )
+            cfg["gdrive_email"] = (about.get("user") or {}).get("emailAddress", "")
+        except Exception:
+            pass
+        save_backup_config(cfg)
+        try:
+            _gdrive_ensure_folder(cfg["gdrive_access_token"], cfg)
+        except Exception:
+            pass
+        return redirect("/?tab=admin&gdrive=connected")
+    except Exception as e:
+        return redirect("/?tab=admin&gdrive_err=" + urllib.parse.quote(str(e)))
+
+@app.route("/api/backup/gdrive/disconnect", methods=["POST"])
+@admin_required
+def backup_gdrive_disconnect():
+    cfg = get_backup_config()
+    cfg["gdrive_refresh_token"] = ""
+    cfg["gdrive_access_token"] = ""
+    cfg["gdrive_token_expiry"] = 0
+    cfg["gdrive_email"] = ""
+    cfg["gdrive_folder_id"] = ""
+    save_backup_config(cfg)
+    return jsonify({"ok": True, "config": _public_backup_config(cfg)})
+
+@app.route("/api/backup/list")
+@admin_required
+def backup_list_remote():
+    cfg = get_backup_config()
+    mode = cfg.get("mode") or "none"
+    local_dir = (cfg.get("local_folder") or "").strip()
+    items = []
+    errors = []
+    if mode == "gdrive_oauth" and cfg.get("gdrive_refresh_token"):
+        try:
+            items.extend(_gdrive_list_backups(cfg))
+        except Exception as e:
+            errors.append(f"Google Drive: {e}")
+    elif mode == "apps_script" and cfg.get("apps_script_url"):
+        try:
+            items.extend(_apps_script_list_backups(cfg))
+        except Exception as e:
+            errors.append(f"Apps Script: {e}")
+    if local_dir and (mode == "local_folder" or cfg.get("also_save_local")):
+        try:
+            items.extend(_local_folder_list_backups(local_dir))
+        except Exception as e:
+            errors.append(f"Local folder: {e}")
+    return jsonify({"files": items, "errors": errors})
+
+@app.route("/api/backup/restore", methods=["POST"])
+@admin_required
+def backup_restore_upload():
+    """Restore full database from an uploaded HIT_Backup_*.zip file."""
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "Please select a backup .zip file to restore."}), 400
+    try:
+        zip_bytes = f.read()
+        res = restore_from_zip_bytes(zip_bytes, source_desc=f"upload:{Path(f.filename).name}")
+        return jsonify({"ok": True, **res})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        log.exception("Restore from uploaded ZIP failed")
+        return jsonify({"error": f"Restore failed: {e}"}), 500
+
+@app.route("/api/backup/restore-remote", methods=["POST"])
+@admin_required
+def backup_restore_remote():
+    """Download a backup from Google Drive / Apps Script / Local Folder and restore it."""
+    body = request.get_json(force=True) or {}
+    source = body.get("source")
+    file_id = body.get("file_id") or ""
+    name = body.get("name") or file_id
+    if not source or not file_id:
+        return jsonify({"error": "Missing source or file_id."}), 400
+    cfg = get_backup_config()
+    try:
+        if source == "gdrive_oauth":
+            zip_bytes = _gdrive_download_file(cfg, file_id)
+        elif source == "apps_script":
+            zip_bytes = _apps_script_download_file(cfg, file_id)
+        elif source == "local_folder":
+            zip_bytes = _local_folder_read_file((cfg.get("local_folder") or "").strip(), file_id)
+        else:
+            return jsonify({"error": f"Unsupported restore source: {source}"}), 400
+        res = restore_from_zip_bytes(zip_bytes, source_desc=f"{source}:{name}")
+        return jsonify({"ok": True, **res})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        log.exception("Remote restore failed")
+        return jsonify({"error": f"Remote restore failed: {e}"}), 500
 
 # ══════════════════════════════════════════════════════════════════════════════
 # STUDENTS

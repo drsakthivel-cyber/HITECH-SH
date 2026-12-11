@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .venv/
 local_data.db
+pre_restore_backups/
 android-app/.gradle/
 android-app/app/build/
 android-app/build/

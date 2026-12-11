@@ -1574,19 +1574,190 @@ async function pgAdmin(c){
     <div id="lockMsg" class="hint"></div>
   </div>
 
-  <!-- ── Backup Controls ── -->
+  <!-- ── Backup & Google Drive Auto-Sync ── -->
   <div class="card">
-    <h3>&#128190; Backup</h3>
+    <h3>&#128190; Backup &amp; Google Drive Auto-Backup</h3>
     <div class="bk-row">
-      <div>
-        <div style="font-weight:700;font-size:13px;margin-bottom:4px">&#11015; Download Backup</div>
-        <div style="font-size:12px;color:#6B7280;">Download everything (students, attendance, marks, profiles, photos) as a ZIP right now — good to keep a copy on a USB drive.</div>
+      <div style="flex:1;min-width:220px;">
+        <div style="font-weight:700;font-size:13px;margin-bottom:4px">&#11015; Manual &amp; Cloud Backup</div>
+        <div style="font-size:12px;color:#6B7280;">Download an offline ZIP anytime, or push a snapshot immediately to your configured Google Drive / folder.</div>
       </div>
-      <a href="/api/backup/download" style="text-decoration:none">
-        <button class="btn-navy btn-sm" type="button">&#11015; Download ZIP</button>
-      </a>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="/api/backup/download" style="text-decoration:none">
+          <button class="btn-navy btn-sm" type="button">&#11015; Download ZIP</button>
+        </a>
+        <button class="btn-gold btn-sm" type="button" id="runBackupNowBtn" onclick="runBackupNow()">&#9729; Backup Now</button>
+      </div>
     </div>
-    <div id="backupStatusMsg" class="hint" style="margin-top:8px;"></div>
+    <div id="backupStatusMsg" class="hint" style="margin-top:4px;"></div>
+
+    <div class="divider"></div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+      <div>
+        <div style="font-weight:700;font-size:13px;">&#9889; Automatic Cloud / Folder Backup</div>
+        <div style="font-size:12px;color:#6B7280;">Automatically backs up all records (students, attendance, marks, profiles, photos, IQAC, HR) after edits and on schedule.</div>
+      </div>
+      <div class="toggle-wrap">
+        <span style="font-size:12px;font-weight:600;color:#6B7280">Off</span>
+        <label class="toggle">
+          <input type="checkbox" id="bkAutoEnabled">
+          <span class="slider"></span>
+        </label>
+        <span style="font-size:12px;font-weight:700;color:#16213E">Auto-Backup On</span>
+      </div>
+    </div>
+
+    <div class="g2">
+      <div class="field">
+        <label class="lbl">Backup Destination</label>
+        <select id="bkMode" onchange="onBkModeChange()">
+          <option value="gdrive_oauth">Google Drive (OAuth 2.0 — Recommended)</option>
+          <option value="apps_script">Google Drive (Apps Script Webhook — No Cloud Console)</option>
+          <option value="local_folder">Local / Google Drive Desktop Folder (Windows PC)</option>
+          <option value="none">Manual Download Only</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="lbl">Retention (Keep Latest Backups)</label>
+        <input type="number" id="bkKeepCount" min="1" max="200" value="20">
+      </div>
+    </div>
+
+    <div class="g2">
+      <div class="field">
+        <label class="lbl">Delay After Edit (Seconds)</label>
+        <input type="number" id="bkDebounce" min="10" max="3600" value="45">
+        <div class="hint">Groups rapid edits into one clean backup upload.</div>
+      </div>
+      <div class="field">
+        <label class="lbl">Scheduled Interval (Hours, 0 = edits only)</label>
+        <input type="number" id="bkInterval" min="0" max="720" step="1" value="24">
+      </div>
+    </div>
+
+    <!-- OAuth 2.0 Settings -->
+    <div id="bkPanelOAuth" style="display:none;background:#FAF9F5;border:1px solid #E4E0D8;border-radius:10px;padding:14px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div style="font-weight:700;font-size:13px;">Google Drive OAuth 2.0 Connection</div>
+        <div id="bkOAuthStatus"></div>
+      </div>
+      <div class="g2">
+        <div class="field">
+          <label class="lbl">Google OAuth Client ID</label>
+          <input type="text" id="bkClientId" placeholder="xxxx.apps.googleusercontent.com">
+        </div>
+        <div class="field">
+          <label class="lbl">Google OAuth Client Secret</label>
+          <input type="password" id="bkClientSecret" placeholder="Enter client secret (leave blank to keep saved)">
+        </div>
+      </div>
+      <div class="g2">
+        <div class="field">
+          <label class="lbl">Google Drive Folder Name</label>
+          <input type="text" id="bkDriveFolderName" placeholder="HIT_Attendance_Backups">
+        </div>
+        <div class="field">
+          <label class="lbl">Authorized Redirect URI (Copy into Google Cloud Console)</label>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="bkCallbackUrl" readonly style="background:#F3F4F6;font-family:monospace;font-size:11.5px;">
+            <button class="btn-ghost btn-sm" type="button" onclick="copyBkCallback()">Copy</button>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+        <button class="btn-green btn-sm" type="button" id="bkConnectBtn" onclick="connectGoogleDrive()">&#128279; Save &amp; Connect Google Drive</button>
+        <button class="btn-red btn-sm" type="button" id="bkDisconnectBtn" style="display:none;" onclick="disconnectGoogleDrive()">Disconnect</button>
+      </div>
+      <details style="margin-top:10px;font-size:12px;color:#4B5563;">
+        <summary style="cursor:pointer;font-weight:700;color:#16213E;">How to get Google OAuth Client ID &amp; Secret (one-time, 3 minutes)</summary>
+        <ol style="margin:8px 0 0 18px;line-height:1.7;">
+          <li>Open <strong>console.cloud.google.com</strong> → create/select a project → enable <strong>Google Drive API</strong>.</li>
+          <li>Go to <strong>Google Auth Platform / OAuth consent screen</strong> → External → add your Gmail as a <strong>Test user</strong>.</li>
+          <li>Go to <strong>Credentials → Create Credentials → OAuth client ID → Web application</strong>.</li>
+          <li>Under <strong>Authorized redirect URIs</strong>, paste the Redirect URI shown above, then copy the Client ID &amp; Secret here and click <strong>Save &amp; Connect Google Drive</strong>.</li>
+        </ol>
+      </details>
+    </div>
+
+    <!-- Apps Script Settings -->
+    <div id="bkPanelAppsScript" style="display:none;background:#FAF9F5;border:1px solid #E4E0D8;border-radius:10px;padding:14px;margin-bottom:14px;">
+      <div style="font-weight:700;font-size:13px;margin-bottom:10px;">Google Apps Script Webhook (No Google Cloud Project Needed)</div>
+      <div class="g2">
+        <div class="field">
+          <label class="lbl">Apps Script Web App URL</label>
+          <input type="url" id="bkAppsScriptUrl" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+        <div class="field">
+          <label class="lbl">Shared Secret (Optional)</label>
+          <input type="password" id="bkAppsScriptSecret" placeholder="Leave blank to keep saved or none">
+        </div>
+      </div>
+      <div class="field">
+        <label class="lbl">Google Drive Folder Name</label>
+        <input type="text" id="bkAppsFolderName" placeholder="HIT_Attendance_Backups">
+      </div>
+      <details style="margin-top:8px;font-size:12px;color:#4B5563;">
+        <summary style="cursor:pointer;font-weight:700;color:#16213E;">Copy Google Apps Script code (script.google.com)</summary>
+        <p style="margin:6px 0;">Create a project at <strong>script.google.com</strong>, paste this code, click <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>), and paste the URL above:</p>
+        <pre id="bkAppsScriptSnippet" style="background:#16213E;color:#F9FAFB;padding:10px;border-radius:8px;overflow-x:auto;font-size:11px;line-height:1.45;"></pre>
+      </details>
+    </div>
+
+    <!-- Local Folder Settings -->
+    <div id="bkPanelLocal" style="background:#FAF9F5;border:1px solid #E4E0D8;border-radius:10px;padding:14px;margin-bottom:14px;">
+      <div id="bkAlsoLocalWrap" style="margin-bottom:10px;">
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="bkAlsoLocal" onchange="onBkModeChange()">
+          Also save an automatic copy to a local folder (e.g. Google Drive for Desktop synced folder)
+        </label>
+      </div>
+      <div id="bkLocalPathWrap">
+        <div class="field" style="margin-bottom:0;">
+          <label class="lbl">Local / Google Drive Desktop Folder Path</label>
+          <input type="text" id="bkLocalFolder" placeholder="e.g. G:\My Drive\HIT_Attendance_Backups or D:\HIT_Backups">
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <button class="btn-navy" type="button" onclick="saveBackupSettings()">Save Auto-Backup Settings</button>
+      <span id="bkConfigMsg" class="hint" style="margin-top:0;"></span>
+    </div>
+  </div>
+
+  <!-- ── Restore Data Controls ── -->
+  <div class="card">
+    <h3>&#9851; Restore Data (ZIP Upload or Google Drive)</h3>
+    <p style="font-size:12.5px;color:#6B7280;margin-bottom:14px;line-height:1.6;">
+      Restore all records into this software from a backup ZIP file or directly from your connected Google Drive / local backup folder.
+      A pre-restore safety snapshot is automatically saved before replacing data.
+    </p>
+
+    <div style="background:#FFFBF0;border:1px solid #E4E0D8;border-radius:10px;padding:14px;margin-bottom:16px;">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Option A — Restore from a Backup <code>.zip</code> File</div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <input type="file" id="restoreZipFile" accept=".zip" style="max-width:340px;">
+        <button class="btn-red btn-sm" type="button" id="restoreUploadBtn" onclick="restoreFromUpload()">&#9851; Upload &amp; Restore ZIP</button>
+      </div>
+      <div id="restoreMsg" class="hint"></div>
+    </div>
+
+    <div>
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <div style="font-weight:700;font-size:13px;">Option B — Restore Directly from Google Drive / Local Folder</div>
+        <button class="btn-ghost btn-sm" type="button" onclick="loadRemoteBackups()">&#8635; Refresh List</button>
+      </div>
+      <div id="remoteBackupsWrap" class="tbl-wrap">
+        <div class="hint">Click "Refresh List" after configuring Google Drive or a local folder to view available backups.</div>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+    <details>
+      <summary style="cursor:pointer;font-weight:700;font-size:12.5px;color:#16213E;">Recent Backup &amp; Restore Activity</summary>
+      <div id="bkHistoryWrap" class="tbl-wrap" style="margin-top:10px;"></div>
+    </details>
   </div>
 
   <!-- ── User Management ── -->
@@ -1624,6 +1795,7 @@ async function pgAdmin(c){
   document.getElementById("addUserBtn").addEventListener("click",addUser);
   document.getElementById("changePwBtn").addEventListener("click",changePw);
   loadBackupStatus();
+  loadBackupAdminPanel();
 }
 
 async function toggleRemoveLock(locked){
@@ -1642,7 +1814,266 @@ async function loadBackupStatus(){
   if(!el)return;
   const res=await api("/api/backup/status");
   if(!res)return;
-  el.innerHTML=`Currently in the database: <strong>${res.students?"✓":"✗"} students</strong> &nbsp;|&nbsp; ${res.attendance_files} attendance files &nbsp;|&nbsp; ${res.marks_files} marks files &nbsp;|&nbsp; ${res.endsem_files} end-sem results &nbsp;|&nbsp; ${res.student_profiles} student profiles`;
+  const lastStr=res.last_success_ts?new Date(res.last_success_ts*1000).toLocaleString():"Never";
+  const autoBadge=res.auto_enabled?`<span class="badge bg">AUTO-BACKUP ON</span>`:`<span class="badge bw">AUTO-BACKUP OFF</span>`;
+  const errHtml=res.last_error?`<div style="color:#B23A48;margin-top:4px;">Last error: ${esc(res.last_error)}</div>`:"";
+  el.innerHTML=`Currently in DB: <strong>${res.students?"✓":"✗"} students</strong> &nbsp;|&nbsp; ${res.attendance_files} attendance &nbsp;|&nbsp; ${res.marks_files} marks &nbsp;|&nbsp; ${res.endsem_files} end-sem &nbsp;|&nbsp; ${res.student_profiles} profiles &nbsp;|&nbsp; ${res.blob_files||0} media/docs<br>
+  ${autoBadge} &nbsp; Last cloud/folder backup: <strong>${esc(lastStr)}</strong>${res.pending?" &nbsp;·&nbsp; <em>Changes queued...</em>":""}${errHtml}`;
+}
+
+const APPS_SCRIPT_CODE=`function doPost(e) {
+  try {
+    var d = JSON.parse(e.postData.contents);
+    var expected = PropertiesService.getScriptProperties().getProperty('BACKUP_SECRET') || '';
+    if (expected && d.secret !== expected) return jsonOut({error: 'Invalid secret'});
+    var fname = d.folder_name || 'HIT_Attendance_Backups';
+    var folders = DriveApp.getFoldersByName(fname);
+    var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(fname);
+    if (d.action === 'upload') {
+      var bytes = Utilities.base64Decode(d.data_b64);
+      var f = folder.createFile(Utilities.newBlob(bytes, 'application/zip', d.filename));
+      var files = listBackupFiles(folder);
+      var keep = Number(d.keep_count || 20);
+      for (var i = keep; i < files.length; i++) DriveApp.getFileById(files[i].id).setTrashed(true);
+      return jsonOut({ok: true, id: f.getId(), name: f.getName()});
+    }
+    if (d.action === 'list') return jsonOut({ok: true, files: listBackupFiles(folder)});
+    if (d.action === 'download') {
+      var file = DriveApp.getFileById(d.file_id);
+      return jsonOut({ok: true, data_b64: Utilities.base64Encode(file.getBlob().getBytes())});
+    }
+    return jsonOut({error: 'Unknown action'});
+  } catch (err) { return jsonOut({error: String(err)}); }
+}
+function listBackupFiles(folder) {
+  var it = folder.getFiles(), arr = [];
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getName().indexOf('HIT_Backup_') === 0)
+      arr.push({id: f.getId(), name: f.getName(), size: f.getSize(), created_at: f.getDateCreated().toISOString(), url: f.getUrl()});
+  }
+  arr.sort(function(a, b){ return b.created_at.localeCompare(a.created_at); });
+  return arr;
+}
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+async function loadBackupAdminPanel(){
+  const pre=document.getElementById("bkAppsScriptSnippet");
+  if(pre)pre.textContent=APPS_SCRIPT_CODE;
+  const res=await api("/api/backup/config");
+  if(!res||!res.config)return;
+  const c=res.config;
+  document.getElementById("bkAutoEnabled").checked=!!c.auto_enabled;
+  document.getElementById("bkMode").value=c.mode||"gdrive_oauth";
+  document.getElementById("bkKeepCount").value=c.keep_count||20;
+  document.getElementById("bkDebounce").value=c.debounce_seconds||45;
+  document.getElementById("bkInterval").value=c.interval_hours!=null?c.interval_hours:24;
+  document.getElementById("bkClientId").value=c.gdrive_client_id||"";
+  document.getElementById("bkClientSecret").value="";
+  document.getElementById("bkClientSecret").placeholder=c.has_client_secret?"•••••••• (saved — leave blank to keep)":"Enter Google OAuth Client Secret";
+  document.getElementById("bkDriveFolderName").value=c.gdrive_folder_name||"HIT_Attendance_Backups";
+  document.getElementById("bkCallbackUrl").value=c.callback_url||"";
+  document.getElementById("bkAppsScriptUrl").value=c.apps_script_url||"";
+  document.getElementById("bkAppsScriptSecret").value="";
+  document.getElementById("bkAppsScriptSecret").placeholder=c.has_apps_script_secret?"•••••••• (saved)":"Optional shared secret";
+  document.getElementById("bkAppsFolderName").value=c.gdrive_folder_name||"HIT_Attendance_Backups";
+  document.getElementById("bkLocalFolder").value=c.local_folder||"";
+  document.getElementById("bkAlsoLocal").checked=!!c.also_save_local;
+
+  const st=document.getElementById("bkOAuthStatus");
+  const disc=document.getElementById("bkDisconnectBtn");
+  const conn=document.getElementById("bkConnectBtn");
+  if(c.gdrive_connected){
+    st.innerHTML=`<span class="badge bg">&#10003; Connected${c.gdrive_email?` (${esc(c.gdrive_email)})`:""}</span>`;
+    disc.style.display="inline-block";
+    conn.innerHTML="&#128260; Reconnect Google Drive";
+  }else{
+    st.innerHTML=`<span class="badge bw">Not Connected</span>`;
+    disc.style.display="none";
+    conn.innerHTML="&#128279; Save &amp; Connect Google Drive";
+  }
+  onBkModeChange();
+  renderBackupHistory(res.history||[]);
+  if(c.gdrive_connected||c.apps_script_url||c.local_folder){loadRemoteBackups();}
+}
+
+function onBkModeChange(){
+  const mode=document.getElementById("bkMode").value;
+  document.getElementById("bkPanelOAuth").style.display=mode==="gdrive_oauth"?"block":"none";
+  document.getElementById("bkPanelAppsScript").style.display=mode==="apps_script"?"block":"none";
+  const alsoWrap=document.getElementById("bkAlsoLocalWrap");
+  const pathWrap=document.getElementById("bkLocalPathWrap");
+  if(mode==="local_folder"){
+    alsoWrap.style.display="none";
+    pathWrap.style.display="block";
+  }else if(mode==="none"){
+    alsoWrap.style.display="none";
+    pathWrap.style.display="none";
+  }else{
+    alsoWrap.style.display="block";
+    pathWrap.style.display=document.getElementById("bkAlsoLocal").checked?"block":"none";
+  }
+}
+
+function copyBkCallback(){
+  const inp=document.getElementById("bkCallbackUrl");
+  if(!inp||!inp.value)return;
+  navigator.clipboard?.writeText(inp.value).then(()=>toast("Redirect URI copied")).catch(()=>{inp.select();document.execCommand("copy");toast("Redirect URI copied");});
+}
+
+async function saveBackupSettings(quiet=false){
+  const mode=document.getElementById("bkMode").value;
+  const folderName=mode==="apps_script"?document.getElementById("bkAppsFolderName").value.trim():document.getElementById("bkDriveFolderName").value.trim();
+  const payload={
+    auto_enabled:document.getElementById("bkAutoEnabled").checked,
+    mode,
+    keep_count:Number(document.getElementById("bkKeepCount").value||20),
+    debounce_seconds:Number(document.getElementById("bkDebounce").value||45),
+    interval_hours:Number(document.getElementById("bkInterval").value||0),
+    gdrive_client_id:document.getElementById("bkClientId").value.trim(),
+    gdrive_client_secret:document.getElementById("bkClientSecret").value.trim(),
+    gdrive_folder_name:folderName||"HIT_Attendance_Backups",
+    apps_script_url:document.getElementById("bkAppsScriptUrl").value.trim(),
+    apps_script_secret:document.getElementById("bkAppsScriptSecret").value.trim(),
+    local_folder:document.getElementById("bkLocalFolder").value.trim(),
+    also_save_local:document.getElementById("bkAlsoLocal").checked,
+  };
+  const res=await api("/api/backup/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  if(res&&res.ok){
+    if(!quiet){
+      document.getElementById("bkConfigMsg").textContent="Saved ✓";
+      toast("Auto-backup settings saved");
+      await loadBackupStatus();
+    }
+    return true;
+  }
+  if(res&&res.error)toast(res.error,true);
+  return false;
+}
+
+async function connectGoogleDrive(){
+  const ok=await saveBackupSettings(true);
+  if(!ok)return;
+  window.location.href="/api/backup/gdrive/auth";
+}
+
+async function disconnectGoogleDrive(){
+  if(!confirm("Disconnect Google Drive auto-backup?"))return;
+  const res=await api("/api/backup/gdrive/disconnect",{method:"POST"});
+  if(res&&res.ok){toast("Google Drive disconnected");await loadBackupAdminPanel();await loadBackupStatus();}
+}
+
+async function runBackupNow(){
+  const btn=document.getElementById("runBackupNowBtn");
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span>Backing up...';
+  const res=await api("/api/backup/run-now",{method:"POST"});
+  btn.disabled=false;btn.innerHTML='&#9729; Backup Now';
+  if(!res)return;
+  if(res.ok){
+    toast("Backup uploaded successfully ✓");
+    renderBackupHistory(res.history||[]);
+    await loadBackupStatus();
+    await loadRemoteBackups();
+  }else{
+    toast(res.error||"Backup failed",true);
+    await loadBackupStatus();
+  }
+}
+
+function fmtBytes(b){
+  if(!b)return"—";
+  if(b<1024)return b+" B";
+  if(b<1048576)return(b/1024).toFixed(1)+" KB";
+  return(b/1048576).toFixed(2)+" MB";
+}
+
+async function loadRemoteBackups(){
+  const wrap=document.getElementById("remoteBackupsWrap");
+  if(!wrap)return;
+  wrap.innerHTML=`<div class="hint">Loading available backups...</div>`;
+  const res=await api("/api/backup/list");
+  if(!res){wrap.innerHTML=`<div class="hint">Could not load backups.</div>`;return;}
+  let html="";
+  if(res.errors&&res.errors.length){
+    html+=`<div style="color:#B23A48;font-size:12px;margin-bottom:8px;">${res.errors.map(esc).join("<br>")}</div>`;
+  }
+  const files=res.files||[];
+  if(!files.length){
+    wrap.innerHTML=html+`<div class="hint">No backups found in Google Drive / local folder yet. Click <strong>Backup Now</strong> to create your first cloud backup.</div>`;
+    return;
+  }
+  const srcLabel={gdrive_oauth:"Google Drive",apps_script:"Apps Script Drive",local_folder:"Local Folder"};
+  html+=`<table><thead><tr><th>Backup File</th><th>Source</th><th>Date</th><th>Size</th><th></th></tr></thead><tbody>`+
+    files.map(f=>`<tr>
+      <td style="font-family:monospace;font-size:12px;font-weight:600;">${f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)}</td>
+      <td><span class="badge bg">${esc(srcLabel[f.source]||f.source)}</span></td>
+      <td style="font-size:12px;color:#6B7280;">${esc((f.created_at||"").replace("T"," ").slice(0,19))}</td>
+      <td style="font-size:12px;">${fmtBytes(f.size)}</td>
+      <td><button class="btn-red btn-sm bk-remote-restore" type="button" data-source="${esc(f.source)}" data-id="${esc(f.id)}" data-name="${esc(f.name)}">Restore</button></td>
+    </tr>`).join("")+`</tbody></table>`;
+  wrap.innerHTML=html;
+  wrap.querySelectorAll(".bk-remote-restore").forEach(btn=>{
+    btn.addEventListener("click",()=>restoreRemoteBackup(btn.dataset.source,btn.dataset.id,btn.dataset.name));
+  });
+  wrap.innerHTML=html;
+}
+
+async function restoreFromUpload(){
+  const inp=document.getElementById("restoreZipFile");
+  const msg=document.getElementById("restoreMsg");
+  if(!inp||!inp.files||!inp.files[0]){toast("Choose a backup .zip file first",true);return;}
+  if(!confirm("Restore ALL records from this ZIP file? Current data will be replaced (a safety snapshot is saved automatically first)."))return;
+  const btn=document.getElementById("restoreUploadBtn");
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span>Restoring...';
+  const fd=new FormData();
+  fd.append("file",inp.files[0]);
+  const res=await api("/api/backup/restore",{method:"POST",body:fd});
+  btn.disabled=false;btn.innerHTML='&#9851; Upload &amp; Restore ZIP';
+  if(!res)return;
+  if(res.ok){
+    msg.innerHTML=`<span style="color:#1E7A52;font-weight:700;">Restored ${res.kv_restored} records and ${res.blobs_restored} media/doc files ✓ Reloading...</span>`;
+    toast("Database restored! Reloading...");
+    setTimeout(()=>{window.location.href="/?tab=admin";},1400);
+  }else{
+    msg.innerHTML=`<span style="color:#B23A48;">${esc(res.error||"Restore failed")}</span>`;
+    toast(res.error||"Restore failed",true);
+  }
+}
+
+async function restoreRemoteBackup(source,fileId,name){
+  if(!confirm(`Restore ALL records from "${name}"?\n\nCurrent database records will be replaced (a safety snapshot is saved automatically first).`))return;
+  const msg=document.getElementById("restoreMsg");
+  msg.innerHTML=`<span style="color:#16213E;">Downloading ${esc(name)} and restoring...</span>`;
+  const res=await api("/api/backup/restore-remote",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({source,file_id:fileId,name}),
+  });
+  if(!res)return;
+  if(res.ok){
+    msg.innerHTML=`<span style="color:#1E7A52;font-weight:700;">Restored ${res.kv_restored} records and ${res.blobs_restored} media/doc files from ${esc(name)} ✓ Reloading...</span>`;
+    toast("Database restored from backup! Reloading...");
+    setTimeout(()=>{window.location.href="/?tab=admin";},1400);
+  }else{
+    msg.innerHTML=`<span style="color:#B23A48;">${esc(res.error||"Restore failed")}</span>`;
+    toast(res.error||"Restore failed",true);
+  }
+}
+
+function renderBackupHistory(hist){
+  const el=document.getElementById("bkHistoryWrap");
+  if(!el)return;
+  if(!hist.length){el.innerHTML=`<div class="hint">No backup/restore activity recorded yet.</div>`;return;}
+  el.innerHTML=`<table><thead><tr><th>Time</th><th>Type</th><th>Trigger</th><th>Status</th><th>Details</th></tr></thead><tbody>`+
+    hist.map(h=>`<tr>
+      <td style="font-size:12px;white-space:nowrap;">${esc((h.ts||"").replace("T"," "))}</td>
+      <td><span class="badge ${h.type==="restore"?"bw":"bg"}">${esc((h.type||"backup").toUpperCase())}</span></td>
+      <td style="font-size:12px;">${esc(h.trigger||"")}</td>
+      <td><span class="badge ${h.status==="ok"?"bg":"bb"}">${esc((h.status||"").toUpperCase())}</span></td>
+      <td style="font-size:12px;">${esc(h.message||"")}${h.size?` (${fmtBytes(h.size)})`:""}</td>
+    </tr>`).join("")+`</tbody></table>`;
 }
 async function addUser(){
   const name=document.getElementById("nName").value.trim(),username=document.getElementById("nUser").value.trim().toLowerCase(),password=document.getElementById("nPass").value.trim(),role=document.getElementById("nRole").value;
@@ -1674,7 +2105,13 @@ async function changePw(){
   if(studs)students=studs;
   if(cfg){config=cfg;ST.marks.exam=cfg.exams[0]||"CA1";}
   if(secs&&secs.length)SECTIONS=secs;
+  const qp=new URLSearchParams(window.location.search);
+  const reqTab=qp.get("tab");
+  if(reqTab&&PAGE_INFO[reqTab]&&(reqTab!=="admin"||curRole==="admin")){curTab=reqTab;}
   updateSemBadge();renderNav();await renderPage();
+  if(qp.get("gdrive")==="connected"){toast("Google Drive connected successfully ✓");}
+  else if(qp.get("gdrive_err")){toast(qp.get("gdrive_err"),true);}
+  if(qp.has("tab")||qp.has("gdrive")||qp.has("gdrive_err")){window.history.replaceState({},"","/");}
   if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}
 })();
 </script>
