@@ -93,14 +93,14 @@ if USE_POSTGRES:
             row = cur.fetchone()
             return row[0] if row else default
 
-    def db_set(key, value):
+    def _backend_db_set(key, value):
         with db_cursor(commit=True) as cur:
             cur.execute("""
                 INSERT INTO kv_store (key, value, updated_at) VALUES (%s, %s, now())
                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
             """, (key, PgJson(value)))
 
-    def db_delete(key):
+    def _backend_db_delete(key):
         with db_cursor(commit=True) as cur:
             cur.execute("DELETE FROM kv_store WHERE key = %s", (key,))
             return cur.rowcount > 0
@@ -121,7 +121,12 @@ if USE_POSTGRES:
             cur.execute("SELECT key, value FROM kv_store ORDER BY key")
             return {r[0]: r[1] for r in cur.fetchall()}
 
-    def blob_set(key, content, content_type):
+    def _backend_db_all_with_ts():
+        with db_cursor() as cur:
+            cur.execute("SELECT key, value, EXTRACT(EPOCH FROM updated_at) FROM kv_store ORDER BY key")
+            return {r[0]: (r[1], float(r[2] or 0.0)) for r in cur.fetchall()}
+
+    def _backend_blob_set(key, content, content_type):
         with db_cursor(commit=True) as cur:
             cur.execute("""
                 INSERT INTO blob_store (key, content, content_type, updated_at) VALUES (%s, %s, %s, now())
@@ -135,14 +140,29 @@ if USE_POSTGRES:
             row = cur.fetchone()
             return (bytes(row[0]), row[1]) if row else None
 
-    def blob_delete_prefix(prefix):
+    def _backend_blob_delete(key):
         with db_cursor(commit=True) as cur:
-            cur.execute("DELETE FROM blob_store WHERE key LIKE %s", (prefix.replace("%", r"\%") + "%",))
+            cur.execute("DELETE FROM blob_store WHERE key = %s", (key,))
+            return cur.rowcount > 0
+
+    def _backend_blob_delete_prefix(prefix):
+        with db_cursor(commit=True) as cur:
+            p = prefix.replace("%", r"\%") + "%"
+            cur.execute("SELECT key FROM blob_store WHERE key LIKE %s", (p,))
+            deleted = [r[0] for r in cur.fetchall()]
+            if deleted:
+                cur.execute("DELETE FROM blob_store WHERE key LIKE %s", (p,))
+            return deleted
 
     def blob_list(prefix=""):
         with db_cursor() as cur:
             cur.execute("SELECT key FROM blob_store WHERE key LIKE %s ORDER BY key", (prefix.replace("%", r"\%") + "%",))
             return [r[0] for r in cur.fetchall()]
+
+    def _backend_blob_all_with_ts():
+        with db_cursor() as cur:
+            cur.execute("SELECT key, content, content_type, EXTRACT(EPOCH FROM updated_at) FROM blob_store ORDER BY key")
+            return {r[0]: (bytes(r[1]), r[2], float(r[3] or 0.0)) for r in cur.fetchall()}
 
     def db_restore_all(kv_items, blob_items, preserve_prefixes=("_system/",)):
         """Atomically replace kv_store (except preserved system prefixes) and blob_store."""
@@ -170,7 +190,7 @@ if USE_POSTGRES:
 
 else:
     # Local development fallback: SQLite in local_data.db when DATABASE_URL is not set.
-    _SQLITE_PATH = str(Path(__file__).parent / "local_data.db")
+    _SQLITE_PATH = os.environ.get("SQLITE_DB_PATH") or str(Path(__file__).parent / "local_data.db")
     _sqlite_lock = threading.Lock()
     _sqlite_conn = None
 
@@ -220,14 +240,14 @@ else:
             row = cur.fetchone()
             return json.loads(row[0]) if row else default
 
-    def db_set(key, value):
+    def _backend_db_set(key, value):
         with db_cursor(commit=True) as cur:
             cur.execute("""
                 INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, datetime('now'))
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
             """, (key, json.dumps(value, ensure_ascii=False)))
 
-    def db_delete(key):
+    def _backend_db_delete(key):
         with db_cursor(commit=True) as cur:
             cur.execute("DELETE FROM kv_store WHERE key = ?", (key,))
             return cur.rowcount > 0
@@ -248,7 +268,12 @@ else:
             cur.execute("SELECT key, value FROM kv_store ORDER BY key")
             return {r[0]: json.loads(r[1]) for r in cur.fetchall()}
 
-    def blob_set(key, content, content_type):
+    def _backend_db_all_with_ts():
+        with db_cursor() as cur:
+            cur.execute("SELECT key, value, COALESCE(CAST(strftime('%s', updated_at) AS REAL), 0) FROM kv_store ORDER BY key")
+            return {r[0]: (json.loads(r[1]), float(r[2] or 0.0)) for r in cur.fetchall()}
+
+    def _backend_blob_set(key, content, content_type):
         with db_cursor(commit=True) as cur:
             cur.execute("""
                 INSERT INTO blob_store (key, content, content_type, updated_at) VALUES (?, ?, ?, datetime('now'))
@@ -262,16 +287,30 @@ else:
             row = cur.fetchone()
             return (bytes(row[0]), row[1]) if row else None
 
-    def blob_delete_prefix(prefix):
+    def _backend_blob_delete(key):
+        with db_cursor(commit=True) as cur:
+            cur.execute("DELETE FROM blob_store WHERE key = ?", (key,))
+            return cur.rowcount > 0
+
+    def _backend_blob_delete_prefix(prefix):
         with db_cursor(commit=True) as cur:
             esc_p = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            cur.execute("DELETE FROM blob_store WHERE key LIKE ? ESCAPE '\\'", (esc_p,))
+            cur.execute("SELECT key FROM blob_store WHERE key LIKE ? ESCAPE '\\'", (esc_p,))
+            deleted = [r[0] for r in cur.fetchall()]
+            if deleted:
+                cur.execute("DELETE FROM blob_store WHERE key LIKE ? ESCAPE '\\'", (esc_p,))
+            return deleted
 
     def blob_list(prefix=""):
         with db_cursor() as cur:
             esc_p = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             cur.execute("SELECT key FROM blob_store WHERE key LIKE ? ESCAPE '\\' ORDER BY key", (esc_p,))
             return [r[0] for r in cur.fetchall()]
+
+    def _backend_blob_all_with_ts():
+        with db_cursor() as cur:
+            cur.execute("SELECT key, content, content_type, COALESCE(CAST(strftime('%s', updated_at) AS REAL), 0) FROM blob_store ORDER BY key")
+            return {r[0]: (bytes(r[1]), r[2], float(r[3] or 0.0)) for r in cur.fetchall()}
 
     def db_restore_all(kv_items, blob_items, preserve_prefixes=("_system/",)):
         """Atomically replace kv_store (except preserved system prefixes) and blob_store."""
@@ -299,6 +338,123 @@ else:
                     ON CONFLICT(key) DO UPDATE SET content = excluded.content,
                         content_type = excluded.content_type, updated_at = datetime('now')
                 """, (k, sqlite3.Binary(content), ctype))
+
+# ── Sync Metadata & Tombstone Helpers (shared across Postgres & SQLite) ───────
+SYNC_TOMBSTONES_KEY = "_system/sync_tombstones.json"
+_sync_notify_hook = None  # wired after sync scheduler state is defined
+
+def _canon_json_hash(val):
+    raw = json.dumps(val, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+def _blob_hash(content):
+    return hashlib.sha256(content).hexdigest()
+
+def get_sync_tombstones():
+    t = db_get(SYNC_TOMBSTONES_KEY, None)
+    if not isinstance(t, dict):
+        return {"kv": {}, "blob": {}}
+    return {
+        "kv": t.get("kv") if isinstance(t.get("kv"), dict) else {},
+        "blob": t.get("blob") if isinstance(t.get("blob"), dict) else {},
+    }
+
+def _save_sync_tombstones(t):
+    cutoff = time.time() - (90 * 86400)
+    cleaned = {
+        "kv": {k: float(ts) for k, ts in t.get("kv", {}).items() if float(ts) >= cutoff},
+        "blob": {k: float(ts) for k, ts in t.get("blob", {}).items() if float(ts) >= cutoff},
+    }
+    _backend_db_set(SYNC_TOMBSTONES_KEY, cleaned)
+
+def _tombstone_record(kind, keys, ts=None):
+    if not keys:
+        return
+    ts_val = float(ts if ts is not None else time.time())
+    t = get_sync_tombstones()
+    bucket = t[kind]
+    changed = False
+    for k in keys:
+        if k.startswith("_system/"):
+            continue
+        if ts_val > float(bucket.get(k, 0)):
+            bucket[k] = ts_val
+            changed = True
+    if changed:
+        _save_sync_tombstones(t)
+
+def _tombstone_clear(kind, key):
+    if key.startswith("_system/"):
+        return
+    t = get_sync_tombstones()
+    if key in t[kind]:
+        del t[kind][key]
+        _save_sync_tombstones(t)
+
+def _trigger_sync_hook(key):
+    if key.startswith("_system/"):
+        return
+    if _sync_notify_hook is not None:
+        _sync_notify_hook(key)
+
+def db_set(key, value, from_sync=False):
+    _backend_db_set(key, value)
+    if not key.startswith("_system/"):
+        _tombstone_clear("kv", key)
+        if not from_sync:
+            _trigger_sync_hook(key)
+
+def db_delete(key, from_sync=False, tombstone_ts=None):
+    deleted = _backend_db_delete(key)
+    if not key.startswith("_system/") and (deleted or from_sync):
+        _tombstone_record("kv", [key], ts=tombstone_ts)
+        if not from_sync:
+            _trigger_sync_hook(key)
+    return deleted
+
+def blob_set(key, content, content_type, from_sync=False):
+    _backend_blob_set(key, content, content_type)
+    if not key.startswith("_system/"):
+        _tombstone_clear("blob", key)
+        if not from_sync:
+            _trigger_sync_hook(key)
+
+def blob_delete(key, from_sync=False, tombstone_ts=None):
+    deleted = _backend_blob_delete(key)
+    if not key.startswith("_system/") and (deleted or from_sync):
+        _tombstone_record("blob", [key], ts=tombstone_ts)
+        if not from_sync:
+            _trigger_sync_hook(key)
+    return deleted
+
+def blob_delete_prefix(prefix, from_sync=False):
+    deleted_keys = _backend_blob_delete_prefix(prefix)
+    if deleted_keys:
+        _tombstone_record("blob", deleted_keys)
+        if not from_sync:
+            _trigger_sync_hook(prefix)
+    return deleted_keys
+
+def db_meta_all():
+    out = {}
+    for k, (val, ts) in _backend_db_all_with_ts().items():
+        if k.startswith("_system/"):
+            continue
+        out[k] = {"hash": _canon_json_hash(val), "updated_at": ts}
+    return out
+
+def blob_meta_all():
+    out = {}
+    for k, (content, ctype, ts) in _backend_blob_all_with_ts().items():
+        if k.startswith("_system/"):
+            continue
+        out[k] = {
+            "hash": _blob_hash(content),
+            "content_type": ctype,
+            "size": len(content),
+            "updated_at": ts,
+        }
+    return out
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 # NOTE: these Path objects are now only used to build *keys* into kv_store (via
@@ -866,8 +1022,8 @@ def _save_pre_restore_snapshot():
             continue
     return ""
 
-def restore_from_zip_bytes(zip_bytes, source_desc="upload"):
-    """Validate and atomically restore kv_store + blob_store from a backup ZIP."""
+def _parse_zip_entries(zip_bytes):
+    """Validate a backup ZIP and parse its kv_store and blob_store contents."""
     if not zip_bytes:
         raise ValueError("Backup file is empty.")
     try:
@@ -885,10 +1041,7 @@ def restore_from_zip_bytes(zip_bytes, source_desc="upload"):
             if info.is_dir():
                 continue
             norm = info.filename.replace("\\", "/").lstrip("/")
-            if norm.startswith("data/"):
-                rel = norm[5:]
-            else:
-                rel = norm
+            rel = norm[5:] if norm.startswith("data/") else norm
             if not rel or ".." in rel.split("/") or rel.startswith("/"):
                 continue
             entries[rel] = zf.read(info.filename)
@@ -920,14 +1073,21 @@ def restore_from_zip_bytes(zip_bytes, source_desc="upload"):
                 except Exception as e:
                     raise ValueError(f"Corrupted JSON record '{rel}': {e}")
             else:
-                # Fallback: try JSON, otherwise treat as binary blob
                 try:
                     kv_items[rel] = json.loads(raw.decode("utf-8"))
                 except Exception:
                     blob_items[rel] = (raw, _guess_mime_from_bytes(rel, raw))
 
-        if not kv_items:
-            raise ValueError("Backup ZIP does not contain any valid database records (kv_store).")
+        if not kv_items and not blob_items:
+            raise ValueError("Backup ZIP does not contain any valid database records.")
+
+    return kv_items, blob_items
+
+def restore_from_zip_bytes(zip_bytes, source_desc="upload"):
+    """Validate and atomically restore kv_store + blob_store from a backup ZIP."""
+    kv_items, blob_items = _parse_zip_entries(zip_bytes)
+    if not kv_items:
+        raise ValueError("Backup ZIP does not contain any valid database records (kv_store).")
 
     pre_snap = _save_pre_restore_snapshot()
     db_restore_all(kv_items, blob_items, preserve_prefixes=("_system/",))
@@ -944,6 +1104,245 @@ def restore_from_zip_bytes(zip_bytes, source_desc="upload"):
     return {
         "kv_restored": len(kv_items),
         "blobs_restored": len(blob_items),
+        "pre_restore_snapshot": pre_snap,
+    }
+
+# ── Smart Merge Engine (for ZIP Merge & Two-Way Sync) ─────────────────────────
+def _item_ts(item):
+    if not isinstance(item, dict):
+        return ""
+    return str(item.get("updated_at") or item.get("last_updated") or item.get("created_at") or "")
+
+def _merge_dict_fill(primary, secondary):
+    """Return a copy of primary dict with any missing/blank keys filled from secondary."""
+    out = dict(primary)
+    for k, v in secondary.items():
+        if k not in out or out[k] in (None, ""):
+            out[k] = v
+    return out
+
+def _merge_list_by_id(local_list, remote_list, id_field="id", prefer="remote"):
+    """Merge two lists of dicts by id_field without dropping items from either side."""
+    if not isinstance(local_list, list):
+        local_list = []
+    if not isinstance(remote_list, list):
+        remote_list = []
+    merged_map = {}
+    order = []
+
+    def _add(item, source):
+        if not isinstance(item, dict):
+            return
+        iid = item.get(id_field)
+        if not iid:
+            iid = f"__anon_{_canon_json_hash(item)}"
+        if iid not in merged_map:
+            merged_map[iid] = dict(item)
+            order.append(iid)
+        else:
+            existing = merged_map[iid]
+            ts_ex = _item_ts(existing)
+            ts_in = _item_ts(item)
+            if ts_ex and ts_in and ts_ex != ts_in:
+                win, lose = (item, existing) if ts_in > ts_ex else (existing, item)
+            elif prefer == source:
+                win, lose = item, existing
+            else:
+                win, lose = existing, item
+            merged_map[iid] = _merge_dict_fill(win, lose)
+
+    for it in local_list:
+        _add(it, "local")
+    for it in remote_list:
+        _add(it, "remote")
+    return [merged_map[k] for k in order]
+
+def _merge_students(local_list, remote_list, prefer="remote"):
+    merged = _merge_list_by_id(local_list, remote_list, id_field="id", prefer=prefer)
+    # Also deduplicate by (roll, section) if the same student was imported separately on both sides
+    seen_roll = {}
+    deduped = []
+    for st in merged:
+        rk = (str(st.get("roll") or "").strip().upper(), str(st.get("section") or "").strip())
+        if rk[0]:
+            if rk in seen_roll:
+                idx = seen_roll[rk]
+                if prefer == "remote":
+                    deduped[idx] = _merge_dict_fill(st, deduped[idx])
+                else:
+                    deduped[idx] = _merge_dict_fill(deduped[idx], st)
+                continue
+            seen_roll[rk] = len(deduped)
+        deduped.append(st)
+    for i, st in enumerate(deduped, 1):
+        st["sno"] = i
+    return deduped
+
+def _merge_profiles(local_dict, remote_dict, prefer="remote"):
+    if not isinstance(local_dict, dict):
+        local_dict = {}
+    if not isinstance(remote_dict, dict):
+        remote_dict = {}
+    out = {}
+    for sid in set(local_dict.keys()) | set(remote_dict.keys()):
+        lv = local_dict.get(sid)
+        rv = remote_dict.get(sid)
+        if lv is None:
+            out[sid] = rv
+        elif rv is None:
+            out[sid] = lv
+        elif isinstance(lv, dict) and isinstance(rv, dict):
+            lt = str(lv.get("updated_at") or "")
+            rt = str(rv.get("updated_at") or "")
+            if lt and rt and lt != rt:
+                win, lose = (rv, lv) if rt > lt else (lv, rv)
+            elif prefer == "remote":
+                win, lose = rv, lv
+            else:
+                win, lose = lv, rv
+            out[sid] = _merge_dict_fill(win, lose)
+        else:
+            out[sid] = rv if prefer == "remote" else lv
+    return out
+
+def _merge_timetable(local_tt, remote_tt, prefer="remote"):
+    if not isinstance(local_tt, dict):
+        local_tt = {}
+    if not isinstance(remote_tt, dict):
+        remote_tt = {}
+    primary, secondary = (remote_tt, local_tt) if prefer == "remote" else (local_tt, remote_tt)
+    out = dict(primary)
+    ls = local_tt.get("schedules") if isinstance(local_tt.get("schedules"), dict) else {}
+    rs = remote_tt.get("schedules") if isinstance(remote_tt.get("schedules"), dict) else {}
+    merged_sched = {}
+    for sec in set(ls.keys()) | set(rs.keys()):
+        l_sec = ls.get(sec) if isinstance(ls.get(sec), dict) else {}
+        r_sec = rs.get(sec) if isinstance(rs.get(sec), dict) else {}
+        sec_out = {}
+        for day in set(l_sec.keys()) | set(r_sec.keys()):
+            l_day = l_sec.get(day) if isinstance(l_sec.get(day), dict) else {}
+            r_day = r_sec.get(day) if isinstance(r_sec.get(day), dict) else {}
+            day_out = {}
+            for p in set(l_day.keys()) | set(r_day.keys()):
+                lv = l_day.get(p)
+                rv = r_day.get(p)
+                if not lv:
+                    day_out[p] = rv
+                elif not rv:
+                    day_out[p] = lv
+                else:
+                    day_out[p] = rv if prefer == "remote" else lv
+            sec_out[day] = day_out
+        merged_sched[sec] = sec_out
+    out["schedules"] = merged_sched
+    if not out.get("periods") and secondary.get("periods"):
+        out["periods"] = secondary["periods"]
+    if isinstance(primary.get("meta"), dict) or isinstance(secondary.get("meta"), dict):
+        out["meta"] = _merge_dict_fill(primary.get("meta") or {}, secondary.get("meta") or {})
+    return out
+
+def _smart_merge_kv(key, local_val, remote_val, prefer="remote"):
+    """Merge a conflicting kv_store value without losing records from either database."""
+    if local_val is None:
+        return remote_val
+    if remote_val is None:
+        return local_val
+    if _canon_json_hash(local_val) == _canon_json_hash(remote_val):
+        return local_val
+
+    if key == "students.json":
+        return _merge_students(local_val, remote_val, prefer=prefer)
+    if key in ("staff.json", "subject_groups.json", "substitutions.json"):
+        return _merge_list_by_id(local_val, remote_val, id_field="id", prefer=prefer)
+    if key == "student_profile_fields.json":
+        return _merge_list_by_id(local_val, remote_val, id_field="key", prefer=prefer)
+    if key == "student_profiles.json":
+        return _merge_profiles(local_val, remote_val, prefer=prefer)
+    if key == "timetable.json":
+        return _merge_timetable(local_val, remote_val, prefer=prefer)
+    if key == "iqac_files.json" and isinstance(local_val, dict) and isinstance(remote_val, dict):
+        prim, sec = (remote_val, local_val) if prefer == "remote" else (local_val, remote_val)
+        years = sorted(set((local_val.get("academic_years") or [])) | set((remote_val.get("academic_years") or [])))
+        items = _merge_list_by_id(local_val.get("items") or [], remote_val.get("items") or [], id_field="id", prefer=prefer)
+        out = _merge_dict_fill(prim, sec)
+        out["academic_years"] = years
+        out["items"] = items
+        return out
+    if key == "hr_recruitment.json" and isinstance(local_val, dict) and isinstance(remote_val, dict):
+        prim, sec = (remote_val, local_val) if prefer == "remote" else (local_val, remote_val)
+        out = _merge_dict_fill(prim, sec)
+        out["vacancies"] = _merge_list_by_id(local_val.get("vacancies") or [], remote_val.get("vacancies") or [], id_field="id", prefer=prefer)
+        out["candidates"] = _merge_list_by_id(local_val.get("candidates") or [], remote_val.get("candidates") or [], id_field="id", prefer=prefer)
+        return out
+    if isinstance(local_val, dict) and isinstance(remote_val, dict):
+        # attendance/*, marks/*, endsem/*, config.json, users.json
+        prim, sec = (remote_val, local_val) if prefer == "remote" else (local_val, remote_val)
+        merged = dict(sec)
+        merged.update(prim)
+        if key == "config.json":
+            # Union exam names and section lists when merging configs
+            if isinstance(local_val.get("sections"), list) and isinstance(remote_val.get("sections"), list):
+                merged["sections"] = list(dict.fromkeys(prim.get("sections", []) + sec.get("sections", [])))
+            if isinstance(local_val.get("exams"), list) and isinstance(remote_val.get("exams"), list):
+                merged["exams"] = list(dict.fromkeys(prim.get("exams", []) + sec.get("exams", [])))
+        return merged
+
+    return remote_val if prefer == "remote" else local_val
+
+def merge_from_zip_bytes(zip_bytes, source_desc="merge-upload"):
+    """Safely merge a backup ZIP into the existing database without wiping current data."""
+    kv_items, blob_items = _parse_zip_entries(zip_bytes)
+    pre_snap = _save_pre_restore_snapshot()
+
+    added_kv = 0
+    merged_kv = 0
+    unchanged_kv = 0
+    added_blobs = 0
+    updated_blobs = 0
+
+    for k, incoming_val in kv_items.items():
+        if k.startswith("_system/"):
+            continue
+        existing_val = db_get(k, None)
+        if existing_val is None:
+            db_set(k, incoming_val, from_sync=True)
+            added_kv += 1
+        else:
+            # Prefer incoming records when merging historical/external ZIP, while keeping all existing entries
+            merged = _smart_merge_kv(k, existing_val, incoming_val, prefer="local")
+            if _canon_json_hash(merged) != _canon_json_hash(existing_val):
+                db_set(k, merged, from_sync=True)
+                merged_kv += 1
+            else:
+                unchanged_kv += 1
+
+    for k, (content, ctype) in blob_items.items():
+        if k.startswith("_system/"):
+            continue
+        existing_blob = blob_get(k)
+        if existing_blob is None:
+            blob_set(k, content, ctype, from_sync=True)
+            added_blobs += 1
+        elif _blob_hash(existing_blob[0]) != _blob_hash(content):
+            # Keep existing local blob by default if already present; only fill missing blobs
+            pass
+
+    _append_backup_history({
+        "type": "merge",
+        "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+        "trigger": source_desc,
+        "status": "ok",
+        "filename": source_desc,
+        "size": len(zip_bytes),
+        "message": f"Merged ZIP: +{added_kv} new, {merged_kv} combined, {unchanged_kv} unchanged JSON; +{added_blobs} new files.",
+    })
+    log.info(f"Database merged from {source_desc}: +{added_kv} new, {merged_kv} combined kv; +{added_blobs} blobs.")
+    return {
+        "kv_added": added_kv,
+        "kv_merged": merged_kv,
+        "kv_unchanged": unchanged_kv,
+        "blobs_added": added_blobs,
+        "blobs_updated": updated_blobs,
         "pre_restore_snapshot": pre_snap,
     }
 
@@ -1048,6 +1447,8 @@ def _backup_scheduler_loop():
 
 def start_backup_scheduler():
     global _scheduler_started
+    if os.environ.get("DISABLE_SCHEDULERS") == "1":
+        return
     with _scheduler_start_lock:
         if _scheduler_started:
             return
@@ -1065,6 +1466,455 @@ def background_backup(label="auto"):
     _backup_state["pending"] = True
     _backup_state["last_label"] = label
     _backup_state["last_change_ts"] = time.time()
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TWO-WAY CLOUD SYNC (LOCAL LAN SERVER <-> RENDER CLOUD SERVER)
+# Local server (e.g. 172.16.0.90:5000) initiates periodic & on-change two-way
+# sync against Render (https://attendance-hit.onrender.com). Both databases keep
+# identical kv_store + blob_store contents using 3-way hash tracking + smart
+# merge + deletion tombstones, so neither offline edits nor cloud edits are lost.
+# ══════════════════════════════════════════════════════════════════════════════
+SYNC_CONFIG_KEY  = "_system/sync_config.json"
+SYNC_STATE_KEY   = "_system/sync_state.json"
+SYNC_HISTORY_KEY = "_system/sync_history.json"
+
+_sync_lock = threading.Lock()
+_sync_runtime = {
+    "pending": False,
+    "last_change_ts": 0.0,
+    "running": False,
+}
+_sync_scheduler_started = False
+_sync_scheduler_lock = threading.Lock()
+
+def _default_sync_config():
+    return {
+        "enabled": os.environ.get("SYNC_ENABLED", "0") == "1",
+        "remote_url": os.environ.get("SYNC_REMOTE_URL", "https://attendance-hit.onrender.com").strip().rstrip("/"),
+        "sync_secret": os.environ.get("SYNC_SECRET", "").strip(),
+        "remote_user": os.environ.get("SYNC_REMOTE_USER", "admin").strip(),
+        "remote_pass": os.environ.get("SYNC_REMOTE_PASS", "").strip(),
+        "interval_seconds": max(15, int(os.environ.get("SYNC_INTERVAL_SECONDS", "60") or 60)),
+        "sync_on_change": True,
+        "last_sync_ts": 0.0,
+        "last_error": "",
+        "last_summary": "",
+    }
+
+def get_sync_config():
+    cfg = _default_sync_config()
+    saved = db_get(SYNC_CONFIG_KEY, {})
+    if isinstance(saved, dict):
+        for k, v in saved.items():
+            if k in ("enabled", "sync_on_change"):
+                cfg[k] = bool(v)
+            elif k in ("interval_seconds", "last_sync_ts"):
+                cfg[k] = v
+            elif v is not None and v != "":
+                cfg[k] = v
+    cfg["remote_url"] = str(cfg.get("remote_url") or "").strip().rstrip("/")
+    return cfg
+
+def save_sync_config(cfg):
+    _backend_db_set(SYNC_CONFIG_KEY, cfg)
+
+def get_sync_state():
+    st = db_get(SYNC_STATE_KEY, None)
+    if not isinstance(st, dict):
+        return {"kv": {}, "blob": {}}
+    return {
+        "kv": st.get("kv") if isinstance(st.get("kv"), dict) else {},
+        "blob": st.get("blob") if isinstance(st.get("blob"), dict) else {},
+    }
+
+def save_sync_state(st):
+    _backend_db_set(SYNC_STATE_KEY, st)
+
+def get_sync_history():
+    h = db_get(SYNC_HISTORY_KEY, [])
+    return h if isinstance(h, list) else []
+
+def _append_sync_history(entry):
+    hist = get_sync_history()
+    hist.insert(0, entry)
+    _backend_db_set(SYNC_HISTORY_KEY, hist[:25])
+
+def _public_sync_config(cfg):
+    return {
+        "enabled": bool(cfg.get("enabled")),
+        "remote_url": cfg.get("remote_url") or "",
+        "has_sync_secret": bool(cfg.get("sync_secret")),
+        "remote_user": cfg.get("remote_user") or "admin",
+        "has_remote_pass": bool(cfg.get("remote_pass")),
+        "interval_seconds": int(cfg.get("interval_seconds") or 60),
+        "sync_on_change": bool(cfg.get("sync_on_change", True)),
+        "last_sync_ts": float(cfg.get("last_sync_ts") or 0),
+        "last_error": cfg.get("last_error") or "",
+        "last_summary": cfg.get("last_summary") or "",
+        "pending": bool(_sync_runtime.get("pending")),
+        "running": bool(_sync_runtime.get("running")),
+    }
+
+def _sync_headers(cfg):
+    hdrs = {"Content-Type": "application/json", "Accept": "application/json"}
+    if cfg.get("sync_secret"):
+        hdrs["X-Sync-Secret"] = cfg["sync_secret"]
+    if cfg.get("remote_user") and cfg.get("remote_pass"):
+        hdrs["X-Sync-User"] = cfg["remote_user"]
+        hdrs["X-Sync-Pass"] = cfg["remote_pass"]
+    return hdrs
+
+def _sync_request(cfg, path, payload=None, timeout=60):
+    base = (cfg.get("remote_url") or "").strip().rstrip("/")
+    if not base:
+        raise RuntimeError("Remote Server URL is not configured (e.g. https://attendance-hit.onrender.com).")
+    if not (base.startswith("http://") or base.startswith("https://")):
+        raise RuntimeError("Remote Server URL must start with https:// or http://")
+    url = base + path
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    method = "POST" if payload is not None else "GET"
+    return _http_json(url, method=method, data_bytes=data, headers=_sync_headers(cfg), timeout=timeout)
+
+def test_sync_connection(cfg=None):
+    cfg = cfg or get_sync_config()
+    res = _sync_request(cfg, "/api/sync/manifest", payload=None, timeout=30)
+    if not res.get("ok"):
+        raise RuntimeError(res.get("error") or "Remote server did not confirm sync readiness.")
+    return {
+        "ok": True,
+        "remote_kv_count": len(res.get("kv") or {}),
+        "remote_blob_count": len(res.get("blob") or {}),
+        "server_time": res.get("server_time"),
+    }
+
+def execute_sync(trigger="manual"):
+    """Run one complete two-way sync cycle between this database and remote_url."""
+    if not _sync_lock.acquire(blocking=False):
+        return {"ok": False, "error": "Sync is already running."}
+    _sync_runtime["running"] = True
+    try:
+        cfg = get_sync_config()
+        if not cfg.get("remote_url"):
+            raise RuntimeError("Remote Server URL is not set.")
+        if not cfg.get("sync_secret") and not (cfg.get("remote_user") and cfg.get("remote_pass")):
+            raise RuntimeError("Enter Remote Admin Password or Sync Secret first.")
+
+        remote_manifest = _sync_request(cfg, "/api/sync/manifest", payload=None, timeout=60)
+        if not remote_manifest.get("ok"):
+            raise RuntimeError(remote_manifest.get("error") or "Failed to fetch remote manifest.")
+
+        r_kv_meta = remote_manifest.get("kv") or {}
+        r_blob_meta = remote_manifest.get("blob") or {}
+        r_tomb = remote_manifest.get("tombstones") or {}
+        r_kv_tomb = r_tomb.get("kv") or {}
+        r_blob_tomb = r_tomb.get("blob") or {}
+
+        l_kv_meta = db_meta_all()
+        l_blob_meta = blob_meta_all()
+        l_tomb = get_sync_tombstones()
+        l_kv_tomb = l_tomb.get("kv") or {}
+        l_blob_tomb = l_tomb.get("blob") or {}
+
+        state = get_sync_state()
+        prev_kv = state["kv"]
+        prev_blob = state["blob"]
+
+        pull_kv_keys = []
+        conflict_kv_keys = []
+        push_kv_keys = []
+        delete_local_kv = []
+        delete_remote_kv = {}
+
+        all_kv_keys = sorted(set(l_kv_meta.keys()) | set(r_kv_meta.keys()))
+        for k in all_kv_keys:
+            l_info = l_kv_meta.get(k)
+            r_info = r_kv_meta.get(k)
+            prev_hash = prev_kv.get(k)
+
+            if l_info and not r_info:
+                del_ts = float(r_kv_tomb.get(k) or 0)
+                if del_ts and prev_hash and l_info["hash"] == prev_hash and del_ts >= l_info["updated_at"]:
+                    delete_local_kv.append((k, del_ts))
+                elif del_ts and del_ts > l_info["updated_at"] and not prev_hash:
+                    delete_local_kv.append((k, del_ts))
+                else:
+                    push_kv_keys.append(k)
+            elif r_info and not l_info:
+                del_ts = float(l_kv_tomb.get(k) or 0)
+                if del_ts and prev_hash and r_info["hash"] == prev_hash and del_ts >= r_info["updated_at"]:
+                    delete_remote_kv[k] = del_ts
+                elif del_ts and del_ts > r_info["updated_at"] and not prev_hash:
+                    delete_remote_kv[k] = del_ts
+                else:
+                    pull_kv_keys.append(k)
+            else:
+                lh = l_info["hash"]
+                rh = r_info["hash"]
+                if lh == rh:
+                    prev_kv[k] = lh
+                    continue
+                if prev_hash:
+                    l_changed = (lh != prev_hash)
+                    r_changed = (rh != prev_hash)
+                    if l_changed and not r_changed:
+                        push_kv_keys.append(k)
+                    elif r_changed and not l_changed:
+                        pull_kv_keys.append(k)
+                    else:
+                        conflict_kv_keys.append(k)
+                else:
+                    conflict_kv_keys.append(k)
+
+        pull_blob_keys = []
+        push_blob_keys = []
+        delete_local_blob = []
+        delete_remote_blob = {}
+
+        all_blob_keys = sorted(set(l_blob_meta.keys()) | set(r_blob_meta.keys()))
+        for k in all_blob_keys:
+            l_info = l_blob_meta.get(k)
+            r_info = r_blob_meta.get(k)
+            prev_hash = prev_blob.get(k)
+
+            if l_info and not r_info:
+                del_ts = float(r_blob_tomb.get(k) or 0)
+                if del_ts and prev_hash and l_info["hash"] == prev_hash and del_ts >= l_info["updated_at"]:
+                    delete_local_blob.append((k, del_ts))
+                else:
+                    push_blob_keys.append(k)
+            elif r_info and not l_info:
+                del_ts = float(l_blob_tomb.get(k) or 0)
+                if del_ts and prev_hash and r_info["hash"] == prev_hash and del_ts >= r_info["updated_at"]:
+                    delete_remote_blob[k] = del_ts
+                else:
+                    pull_blob_keys.append(k)
+            else:
+                lh = l_info["hash"]
+                rh = r_info["hash"]
+                if lh == rh:
+                    prev_blob[k] = lh
+                    continue
+                if prev_hash:
+                    l_changed = (lh != prev_hash)
+                    r_changed = (rh != prev_hash)
+                    if l_changed and not r_changed:
+                        push_blob_keys.append(k)
+                    elif r_changed and not l_changed:
+                        pull_blob_keys.append(k)
+                    elif r_info["updated_at"] >= l_info["updated_at"]:
+                        pull_blob_keys.append(k)
+                    else:
+                        push_blob_keys.append(k)
+                else:
+                    if r_info["updated_at"] > l_info["updated_at"]:
+                        pull_blob_keys.append(k)
+                    else:
+                        push_blob_keys.append(k)
+
+        pulled_kv_cnt = 0
+        merged_kv_cnt = 0
+        pulled_blob_cnt = 0
+        deleted_local_cnt = 0
+
+        # Apply remote deletions locally
+        for k, del_ts in delete_local_kv:
+            db_delete(k, from_sync=True, tombstone_ts=del_ts)
+            prev_kv.pop(k, None)
+            deleted_local_cnt += 1
+        for k, del_ts in delete_local_blob:
+            blob_delete(k, from_sync=True, tombstone_ts=del_ts)
+            prev_blob.pop(k, None)
+            deleted_local_cnt += 1
+
+        # Pull remote JSONs (pure pulls + conflicts) and blobs
+        need_kv_pull = pull_kv_keys + conflict_kv_keys
+        if need_kv_pull or pull_blob_keys:
+            pull_res = _sync_request(cfg, "/api/sync/pull", payload={
+                "kv_keys": need_kv_pull,
+                "blob_keys": pull_blob_keys,
+            }, timeout=90)
+            if not pull_res.get("ok"):
+                raise RuntimeError(pull_res.get("error") or "Failed to pull updates from remote.")
+            pulled_kv = pull_res.get("kv") or {}
+            pulled_blobs = pull_res.get("blob") or {}
+
+            for k in pull_kv_keys:
+                if k in pulled_kv:
+                    val = pulled_kv[k]["value"]
+                    db_set(k, val, from_sync=True)
+                    prev_kv[k] = _canon_json_hash(val)
+                    pulled_kv_cnt += 1
+
+            for k in conflict_kv_keys:
+                if k not in pulled_kv:
+                    continue
+                r_val = pulled_kv[k]["value"]
+                r_ts = float(pulled_kv[k].get("updated_at") or 0)
+                l_val = db_get(k, None)
+                l_ts = float((l_kv_meta.get(k) or {}).get("updated_at") or 0)
+                prefer = "remote" if r_ts >= l_ts else "local"
+                merged = _smart_merge_kv(k, l_val, r_val, prefer=prefer)
+                m_hash = _canon_json_hash(merged)
+                r_hash = _canon_json_hash(r_val)
+                if m_hash != _canon_json_hash(l_val):
+                    db_set(k, merged, from_sync=True)
+                if m_hash != r_hash:
+                    push_kv_keys.append(k)
+                else:
+                    prev_kv[k] = m_hash
+                merged_kv_cnt += 1
+
+            for k, binfo in pulled_blobs.items():
+                raw = base64.b64decode(binfo["b64"])
+                ctype = binfo.get("content_type") or "application/octet-stream"
+                blob_set(k, raw, ctype, from_sync=True)
+                prev_blob[k] = _blob_hash(raw)
+                pulled_blob_cnt += 1
+
+        # Push local updates & tombstones to remote
+        pushed_kv_cnt = 0
+        pushed_blob_cnt = 0
+        deleted_remote_cnt = len(delete_remote_kv) + len(delete_remote_blob)
+        if push_kv_keys or push_blob_keys or delete_remote_kv or delete_remote_blob:
+            kv_payload = {}
+            for k in push_kv_keys:
+                val = db_get(k, None)
+                if val is None:
+                    continue
+                kv_payload[k] = {
+                    "value": val,
+                    "updated_at": float((l_kv_meta.get(k) or {}).get("updated_at") or time.time()),
+                    "base_hash": prev_kv.get(k),
+                }
+            blob_payload = {}
+            for k in push_blob_keys:
+                b = blob_get(k)
+                if not b:
+                    continue
+                raw, ctype = b
+                blob_payload[k] = {
+                    "b64": base64.b64encode(raw).decode("ascii"),
+                    "content_type": ctype,
+                    "updated_at": float((l_blob_meta.get(k) or {}).get("updated_at") or time.time()),
+                }
+
+            push_res = _sync_request(cfg, "/api/sync/push", payload={
+                "kv": kv_payload,
+                "blob": blob_payload,
+                "tombstones": {"kv": delete_remote_kv, "blob": delete_remote_blob},
+            }, timeout=120)
+            if not push_res.get("ok"):
+                raise RuntimeError(push_res.get("error") or "Failed to push updates to remote.")
+
+            # If server detected an in-flight concurrent edit and merged, apply its merged copy locally
+            for k, m_val in (push_res.get("merged_kv") or {}).items():
+                db_set(k, m_val, from_sync=True)
+                prev_kv[k] = _canon_json_hash(m_val)
+                merged_kv_cnt += 1
+
+            for k, item in kv_payload.items():
+                if k not in (push_res.get("merged_kv") or {}):
+                    prev_kv[k] = _canon_json_hash(item["value"])
+                pushed_kv_cnt += 1
+            for k in blob_payload.keys():
+                raw_b = blob_get(k)
+                if raw_b:
+                    prev_blob[k] = _blob_hash(raw_b[0])
+                pushed_blob_cnt += 1
+            for k in delete_remote_kv.keys():
+                prev_kv.pop(k, None)
+            for k in delete_remote_blob.keys():
+                prev_blob.pop(k, None)
+
+        save_sync_state({"kv": prev_kv, "blob": prev_blob})
+        summary = (
+            f"Synced ✓ Pushed {pushed_kv_cnt} records/{pushed_blob_cnt} files, "
+            f"Pulled {pulled_kv_cnt} records/{pulled_blob_cnt} files, "
+            f"Merged {merged_kv_cnt}, Deleted {deleted_local_cnt + deleted_remote_cnt}."
+        )
+        cfg = get_sync_config()
+        cfg["last_sync_ts"] = time.time()
+        cfg["last_error"] = ""
+        cfg["last_summary"] = summary
+        save_sync_config(cfg)
+
+        entry = {
+            "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+            "trigger": trigger,
+            "status": "ok",
+            "message": summary,
+        }
+        _append_sync_history(entry)
+        log.info(f"Two-way sync OK [{trigger}]: {summary}")
+        return {
+            "ok": True,
+            "pushed_kv": pushed_kv_cnt,
+            "pushed_blob": pushed_blob_cnt,
+            "pulled_kv": pulled_kv_cnt,
+            "pulled_blob": pulled_blob_cnt,
+            "merged_kv": merged_kv_cnt,
+            "deleted": deleted_local_cnt + deleted_remote_cnt,
+            "message": summary,
+        }
+    except Exception as e:
+        err = str(e)
+        log.warning(f"Two-way sync failed [{trigger}]: {err}")
+        try:
+            cfg = get_sync_config()
+            cfg["last_error"] = err
+            save_sync_config(cfg)
+            _append_sync_history({
+                "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+                "trigger": trigger,
+                "status": "error",
+                "message": err,
+            })
+        except Exception:
+            pass
+        return {"ok": False, "error": err}
+    finally:
+        _sync_runtime["running"] = False
+        _sync_lock.release()
+
+def background_sync(label="change"):
+    _sync_runtime["pending"] = True
+    _sync_runtime["last_change_ts"] = time.time()
+
+_sync_notify_hook = background_sync
+
+def _sync_scheduler_loop():
+    while True:
+        time.sleep(5)
+        try:
+            cfg = get_sync_config()
+            if not cfg.get("enabled") or not cfg.get("remote_url"):
+                continue
+            now = time.time()
+            if cfg.get("sync_on_change", True) and _sync_runtime["pending"] and (now - _sync_runtime["last_change_ts"] >= 5):
+                _sync_runtime["pending"] = False
+                execute_sync(trigger="auto:change")
+                continue
+            interval_s = max(15, int(cfg.get("interval_seconds") or 60))
+            last_ts = float(cfg.get("last_sync_ts") or 0)
+            if now - last_ts >= interval_s:
+                execute_sync(trigger="scheduled")
+        except Exception as e:
+            log.warning(f"Sync scheduler tick error: {e}")
+
+def start_sync_scheduler():
+    global _sync_scheduler_started
+    if os.environ.get("DISABLE_SCHEDULERS") == "1":
+        return
+    with _sync_scheduler_lock:
+        if _sync_scheduler_started:
+            return
+        if os.environ.get("FLASK_DEBUG") == "1" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+            return
+        t = threading.Thread(target=_sync_scheduler_loop, daemon=True, name="hit-two-way-sync")
+        t.start()
+        _sync_scheduler_started = True
+
+start_sync_scheduler()
 
 # ══════════════════════════════════════════════════════════════════════════════
 # STATIC ROUTES
@@ -1692,27 +2542,21 @@ def backup_list_remote():
             errors.append(f"Local folder: {e}")
     return jsonify({"files": items, "errors": errors})
 
-@app.route("/api/backup/restore", methods=["POST"])
-@admin_required
-def backup_restore_upload():
-    """Restore full database from an uploaded HIT_Backup_*.zip file."""
+def _handle_zip_upload_action(handler_fn, action_label):
     f = request.files.get("file")
     if not f or not f.filename:
-        return jsonify({"error": "Please select a backup .zip file to restore."}), 400
+        return jsonify({"error": f"Please select a backup .zip file to {action_label}."}), 400
     try:
         zip_bytes = f.read()
-        res = restore_from_zip_bytes(zip_bytes, source_desc=f"upload:{Path(f.filename).name}")
+        res = handler_fn(zip_bytes, source_desc=f"{action_label}:{Path(f.filename).name}")
         return jsonify({"ok": True, **res})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        log.exception("Restore from uploaded ZIP failed")
-        return jsonify({"error": f"Restore failed: {e}"}), 500
+        log.exception(f"{action_label.title()} from uploaded ZIP failed")
+        return jsonify({"error": f"{action_label.title()} failed: {e}"}), 500
 
-@app.route("/api/backup/restore-remote", methods=["POST"])
-@admin_required
-def backup_restore_remote():
-    """Download a backup from Google Drive / Apps Script / Local Folder and restore it."""
+def _handle_zip_remote_action(handler_fn, action_label):
     body = request.get_json(force=True) or {}
     source = body.get("source")
     file_id = body.get("file_id") or ""
@@ -1728,14 +2572,233 @@ def backup_restore_remote():
         elif source == "local_folder":
             zip_bytes = _local_folder_read_file((cfg.get("local_folder") or "").strip(), file_id)
         else:
-            return jsonify({"error": f"Unsupported restore source: {source}"}), 400
-        res = restore_from_zip_bytes(zip_bytes, source_desc=f"{source}:{name}")
+            return jsonify({"error": f"Unsupported source: {source}"}), 400
+        res = handler_fn(zip_bytes, source_desc=f"{action_label}:{source}:{name}")
         return jsonify({"ok": True, **res})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        log.exception("Remote restore failed")
-        return jsonify({"error": f"Remote restore failed: {e}"}), 500
+        log.exception(f"Remote {action_label} failed")
+        return jsonify({"error": f"Remote {action_label} failed: {e}"}), 500
+
+@app.route("/api/backup/restore", methods=["POST"])
+@admin_required
+def backup_restore_upload():
+    """Restore full database from an uploaded HIT_Backup_*.zip file (replaces existing data)."""
+    return _handle_zip_upload_action(restore_from_zip_bytes, "restore")
+
+@app.route("/api/backup/restore-remote", methods=["POST"])
+@admin_required
+def backup_restore_remote():
+    """Download a backup from Google Drive / Apps Script / Local Folder and restore it."""
+    return _handle_zip_remote_action(restore_from_zip_bytes, "restore")
+
+@app.route("/api/backup/merge", methods=["POST"])
+@admin_required
+def backup_merge_upload():
+    """Merge records from an uploaded HIT_Backup_*.zip into the existing database."""
+    return _handle_zip_upload_action(merge_from_zip_bytes, "merge")
+
+@app.route("/api/backup/merge-remote", methods=["POST"])
+@admin_required
+def backup_merge_remote():
+    """Download a backup from Google Drive / Apps Script / Local Folder and merge it."""
+    return _handle_zip_remote_action(merge_from_zip_bytes, "merge")
+
+# ── Two-Way Sync Endpoints ────────────────────────────────────────────────────
+def sync_auth_required(f):
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        if session.get("user") and session.get("role") == "admin":
+            return f(*args, **kwargs)
+        cfg = get_sync_config()
+        secret = (cfg.get("sync_secret") or os.environ.get("SYNC_SECRET", "")).strip()
+        hdr_secret = (request.headers.get("X-Sync-Secret") or "").strip()
+        if secret and hdr_secret and secrets.compare_digest(secret, hdr_secret):
+            return f(*args, **kwargs)
+        hdr_user = (request.headers.get("X-Sync-User") or "").strip()
+        hdr_pass = request.headers.get("X-Sync-Pass") or ""
+        if hdr_user and hdr_pass:
+            users = get_users()
+            u = users.get(hdr_user)
+            if u and u.get("role") == "admin" and secrets.compare_digest(u.get("password", ""), hash_pw(hdr_pass)):
+                return f(*args, **kwargs)
+        return jsonify({"error": "Sync authentication failed. Check Admin credentials or Sync Secret."}), 401
+    return wrapper
+
+@app.route("/api/sync/manifest", methods=["GET"])
+@sync_auth_required
+def sync_manifest():
+    return jsonify({
+        "ok": True,
+        "server_time": time.time(),
+        "kv": db_meta_all(),
+        "blob": blob_meta_all(),
+        "tombstones": get_sync_tombstones(),
+    })
+
+@app.route("/api/sync/pull", methods=["POST"])
+@sync_auth_required
+def sync_pull():
+    body = request.get_json(force=True) or {}
+    kv_keys = [k for k in (body.get("kv_keys") or []) if isinstance(k, str) and not k.startswith("_system/")]
+    blob_keys = [k for k in (body.get("blob_keys") or []) if isinstance(k, str) and not k.startswith("_system/")]
+
+    kv_all_ts = _backend_db_all_with_ts()
+    kv_out = {}
+    for k in kv_keys:
+        if k in kv_all_ts:
+            val, ts = kv_all_ts[k]
+            kv_out[k] = {"value": val, "updated_at": ts}
+
+    blob_all_ts = _backend_blob_all_with_ts()
+    blob_out = {}
+    for k in blob_keys:
+        if k in blob_all_ts:
+            raw, ctype, ts = blob_all_ts[k]
+            blob_out[k] = {
+                "b64": base64.b64encode(raw).decode("ascii"),
+                "content_type": ctype,
+                "updated_at": ts,
+            }
+
+    return jsonify({"ok": True, "kv": kv_out, "blob": blob_out})
+
+@app.route("/api/sync/push", methods=["POST"])
+@sync_auth_required
+def sync_push():
+    body = request.get_json(force=True) or {}
+    kv_in = body.get("kv") or {}
+    blob_in = body.get("blob") or {}
+    tomb_in = body.get("tombstones") or {}
+
+    kv_all_ts = _backend_db_all_with_ts()
+    blob_all_ts = _backend_blob_all_with_ts()
+    merged_kv = {}
+    applied_kv = 0
+    applied_blob = 0
+    deleted_cnt = 0
+
+    for k, del_ts in (tomb_in.get("kv") or {}).items():
+        if not isinstance(k, str) or k.startswith("_system/"):
+            continue
+        cur = kv_all_ts.get(k)
+        if cur is None or float(del_ts or 0) >= cur[1]:
+            if db_delete(k, from_sync=True, tombstone_ts=float(del_ts or time.time())):
+                deleted_cnt += 1
+
+    for k, del_ts in (tomb_in.get("blob") or {}).items():
+        if not isinstance(k, str) or k.startswith("_system/"):
+            continue
+        cur = blob_all_ts.get(k)
+        if cur is None or float(del_ts or 0) >= cur[2]:
+            if blob_delete(k, from_sync=True, tombstone_ts=float(del_ts or time.time())):
+                deleted_cnt += 1
+
+    for k, item in kv_in.items():
+        if not isinstance(k, str) or k.startswith("_system/") or not isinstance(item, dict):
+            continue
+        in_val = item.get("value")
+        base_hash = item.get("base_hash")
+        in_ts = float(item.get("updated_at") or time.time())
+        cur = kv_all_ts.get(k)
+        if cur is None:
+            db_set(k, in_val, from_sync=True)
+            applied_kv += 1
+        else:
+            cur_val, cur_ts = cur
+            cur_hash = _canon_json_hash(cur_val)
+            if cur_hash == _canon_json_hash(in_val):
+                continue
+            if base_hash and cur_hash == base_hash:
+                db_set(k, in_val, from_sync=True)
+                applied_kv += 1
+            else:
+                prefer = "remote" if in_ts >= cur_ts else "local"
+                merged = _smart_merge_kv(k, cur_val, in_val, prefer=prefer)
+                if _canon_json_hash(merged) != cur_hash:
+                    db_set(k, merged, from_sync=True)
+                    applied_kv += 1
+                merged_kv[k] = merged
+
+    for k, binfo in blob_in.items():
+        if not isinstance(k, str) or k.startswith("_system/") or not isinstance(binfo, dict):
+            continue
+        raw = base64.b64decode(binfo["b64"])
+        ctype = binfo.get("content_type") or _guess_mime_from_bytes(k, raw)
+        in_ts = float(binfo.get("updated_at") or time.time())
+        cur = blob_all_ts.get(k)
+        if cur is None or in_ts >= cur[2]:
+            blob_set(k, raw, ctype, from_sync=True)
+            applied_blob += 1
+
+    return jsonify({
+        "ok": True,
+        "applied_kv": applied_kv,
+        "applied_blob": applied_blob,
+        "deleted": deleted_cnt,
+        "merged_kv": merged_kv,
+    })
+
+@app.route("/api/sync/config", methods=["GET"])
+@admin_required
+def sync_config_get():
+    cfg = get_sync_config()
+    return jsonify({
+        "config": _public_sync_config(cfg),
+        "history": get_sync_history(),
+    })
+
+@app.route("/api/sync/config", methods=["POST"])
+@admin_required
+def sync_config_save():
+    body = request.get_json(force=True) or {}
+    cfg = get_sync_config()
+    if "enabled" in body:
+        cfg["enabled"] = bool(body["enabled"])
+    if "remote_url" in body:
+        cfg["remote_url"] = str(body["remote_url"] or "").strip().rstrip("/")
+    if "sync_secret" in body and str(body["sync_secret"]).strip():
+        cfg["sync_secret"] = str(body["sync_secret"]).strip()
+    if "clear_sync_secret" in body and body["clear_sync_secret"]:
+        cfg["sync_secret"] = ""
+    if "remote_user" in body:
+        cfg["remote_user"] = str(body["remote_user"] or "").strip() or "admin"
+    if "remote_pass" in body and str(body["remote_pass"]).strip():
+        cfg["remote_pass"] = str(body["remote_pass"]).strip()
+    if "interval_seconds" in body:
+        cfg["interval_seconds"] = max(15, min(86400, int(body["interval_seconds"] or 60)))
+    if "sync_on_change" in body:
+        cfg["sync_on_change"] = bool(body["sync_on_change"])
+    cfg["last_error"] = ""
+    save_sync_config(cfg)
+    return jsonify({"ok": True, "config": _public_sync_config(cfg)})
+
+@app.route("/api/sync/test", methods=["POST"])
+@admin_required
+def sync_test_endpoint():
+    body = request.get_json(silent=True) or {}
+    cfg = get_sync_config()
+    if body.get("remote_url"):
+        cfg["remote_url"] = str(body["remote_url"]).strip().rstrip("/")
+    if body.get("remote_user"):
+        cfg["remote_user"] = str(body["remote_user"]).strip()
+    if body.get("remote_pass"):
+        cfg["remote_pass"] = str(body["remote_pass"]).strip()
+    if body.get("sync_secret"):
+        cfg["sync_secret"] = str(body["sync_secret"]).strip()
+    try:
+        res = test_sync_connection(cfg)
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+@app.route("/api/sync/run-now", methods=["POST"])
+@admin_required
+def sync_run_now():
+    res = execute_sync(trigger="manual")
+    status = 200 if res.get("ok") else 400
+    return jsonify({**res, "history": get_sync_history()}), status
 
 # ══════════════════════════════════════════════════════════════════════════════
 # STUDENTS

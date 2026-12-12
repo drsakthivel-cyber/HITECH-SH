@@ -1726,19 +1726,79 @@ async function pgAdmin(c){
     </div>
   </div>
 
+  <!-- ── Two-Way Cloud Sync (Local Server <-> Render) ── -->
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <h3 style="margin-bottom:0;">&#128260; Two-Way Cloud Sync (Local Server &#8596; Render)</h3>
+      <button class="btn-gold btn-sm" type="button" id="runSyncNowBtn" onclick="runSyncNow()">&#128260; Sync Now</button>
+    </div>
+    <p style="font-size:12.5px;color:#6B7280;margin-bottom:12px;line-height:1.6;">
+      Keep your local department server (<code>172.16.0.90:5000</code>) and Render (<code>https://attendance-hit.onrender.com</code>) automatically synced in both directions.
+      Configure this on your <strong>local server</strong> pointing to your Render URL — edits made offline locally will push to Render when online, and edits made on Render will pull down locally.
+    </p>
+    <div id="syncStatusMsg" class="hint" style="margin-bottom:12px;"></div>
+
+    <div style="background:#F8F9FA;border:1px solid #E4E0D8;border-radius:10px;padding:14px;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="syncEnabled" style="width:18px;height:18px;">
+          <span style="font-size:12.5px;font-weight:700;color:#16213E">Enable Automatic Two-Way Sync</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="syncOnChange" style="width:16px;height:16px;" checked>
+          <span style="font-size:12px;color:#374151">Sync automatically 5s after any save</span>
+        </label>
+      </div>
+
+      <div class="g2">
+        <div class="field"><label class="lbl">Remote Render Server URL</label>
+          <input type="text" id="syncRemoteUrl" placeholder="https://attendance-hit.onrender.com">
+        </div>
+        <div class="field"><label class="lbl">Periodic Sync Interval (seconds)</label>
+          <input type="number" id="syncIntervalSec" min="15" max="86400" value="60">
+        </div>
+      </div>
+
+      <div class="g2">
+        <div class="field"><label class="lbl">Remote Admin Username</label>
+          <input type="text" id="syncRemoteUser" placeholder="admin">
+        </div>
+        <div class="field"><label class="lbl">Remote Admin Password</label>
+          <input type="password" id="syncRemotePass" placeholder="Enter remote admin password (leave blank to keep saved)">
+        </div>
+      </div>
+
+      <div class="field"><label class="lbl">Optional Sync Secret (only if SYNC_SECRET env var is set on both servers)</label>
+        <input type="password" id="syncSecret" placeholder="Leave blank if using Remote Admin Username & Password">
+      </div>
+
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+        <button class="btn-navy" type="button" onclick="saveSyncSettings()">Save Sync Settings</button>
+        <button class="btn-ghost btn-sm" type="button" id="testSyncBtn" onclick="testSyncConn()">Test Connection</button>
+        <span id="syncConfigMsg" class="hint" style="margin-top:0;"></span>
+      </div>
+    </div>
+
+    <details>
+      <summary style="cursor:pointer;font-weight:700;font-size:12.5px;color:#16213E;">Recent Sync Activity</summary>
+      <div id="syncHistoryWrap" class="tbl-wrap" style="margin-top:10px;"></div>
+    </details>
+  </div>
+
   <!-- ── Restore Data Controls ── -->
   <div class="card">
-    <h3>&#9851; Restore Data (ZIP Upload or Google Drive)</h3>
+    <h3>&#9851; Restore or Merge Data (ZIP Upload or Google Drive)</h3>
     <p style="font-size:12.5px;color:#6B7280;margin-bottom:14px;line-height:1.6;">
-      Restore all records into this software from a backup ZIP file or directly from your connected Google Drive / local backup folder.
-      A pre-restore safety snapshot is automatically saved before replacing data.
+      Use <strong>Merge ZIP</strong> to combine records from your local server backup into this database without erasing existing data.
+      Use <strong>Replace All</strong> only if you want to overwrite the entire database with a backup (a pre-restore safety snapshot is always saved first).
     </p>
 
     <div style="background:#FFFBF0;border:1px solid #E4E0D8;border-radius:10px;padding:14px;margin-bottom:16px;">
-      <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Option A — Restore from a Backup <code>.zip</code> File</div>
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Option A — Merge or Restore from a Backup <code>.zip</code> File</div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
         <input type="file" id="restoreZipFile" accept=".zip" style="max-width:340px;">
-        <button class="btn-red btn-sm" type="button" id="restoreUploadBtn" onclick="restoreFromUpload()">&#9851; Upload &amp; Restore ZIP</button>
+        <button class="btn-gold btn-sm" type="button" id="mergeUploadBtn" onclick="mergeFromUpload()">&#10133; Merge ZIP (Keep Existing)</button>
+        <button class="btn-red btn-sm" type="button" id="restoreUploadBtn" onclick="restoreFromUpload()">&#9851; Replace All (Restore ZIP)</button>
       </div>
       <div id="restoreMsg" class="hint"></div>
     </div>
@@ -1796,6 +1856,7 @@ async function pgAdmin(c){
   document.getElementById("changePwBtn").addEventListener("click",changePw);
   loadBackupStatus();
   loadBackupAdminPanel();
+  loadSyncAdminPanel();
 }
 
 async function toggleRemoveLock(locked){
@@ -2011,13 +2072,158 @@ async function loadRemoteBackups(){
       <td><span class="badge bg">${esc(srcLabel[f.source]||f.source)}</span></td>
       <td style="font-size:12px;color:#6B7280;">${esc((f.created_at||"").replace("T"," ").slice(0,19))}</td>
       <td style="font-size:12px;">${fmtBytes(f.size)}</td>
-      <td><button class="btn-red btn-sm bk-remote-restore" type="button" data-source="${esc(f.source)}" data-id="${esc(f.id)}" data-name="${esc(f.name)}">Restore</button></td>
+      <td style="white-space:nowrap;">
+        <button class="btn-gold btn-sm bk-remote-merge" type="button" data-source="${esc(f.source)}" data-id="${esc(f.id)}" data-name="${esc(f.name)}">Merge</button>
+        <button class="btn-red btn-sm bk-remote-restore" type="button" data-source="${esc(f.source)}" data-id="${esc(f.id)}" data-name="${esc(f.name)}">Restore</button>
+      </td>
     </tr>`).join("")+`</tbody></table>`;
   wrap.innerHTML=html;
+  wrap.querySelectorAll(".bk-remote-merge").forEach(btn=>{
+    btn.addEventListener("click",()=>mergeRemoteBackup(btn.dataset.source,btn.dataset.id,btn.dataset.name));
+  });
   wrap.querySelectorAll(".bk-remote-restore").forEach(btn=>{
     btn.addEventListener("click",()=>restoreRemoteBackup(btn.dataset.source,btn.dataset.id,btn.dataset.name));
   });
-  wrap.innerHTML=html;
+}
+
+async function mergeFromUpload(){
+  const inp=document.getElementById("restoreZipFile");
+  const msg=document.getElementById("restoreMsg");
+  if(!inp||!inp.files||!inp.files[0]){toast("Choose a backup .zip file first",true);return;}
+  if(!confirm("Merge records from this ZIP into the current database? Existing records on this server will be kept and combined (a safety snapshot is saved first)."))return;
+  const btn=document.getElementById("mergeUploadBtn");
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span>Merging...';
+  const fd=new FormData();
+  fd.append("file",inp.files[0]);
+  const res=await api("/api/backup/merge",{method:"POST",body:fd});
+  btn.disabled=false;btn.innerHTML='&#10133; Merge ZIP (Keep Existing)';
+  if(!res)return;
+  if(res.ok){
+    msg.innerHTML=`<span style="color:#1E7A52;font-weight:700;">Merged ✓ Added ${res.kv_added} new, combined ${res.kv_merged} records, +${res.blobs_added} files. Reloading...</span>`;
+    toast("Backup merged cleanly! Reloading...");
+    setTimeout(()=>{window.location.href="/?tab=admin";},1400);
+  }else{
+    msg.innerHTML=`<span style="color:#B23A48;">${esc(res.error||"Merge failed")}</span>`;
+    toast(res.error||"Merge failed",true);
+  }
+}
+
+async function mergeRemoteBackup(source,fileId,name){
+  if(!confirm(`Merge records from "${name}" into this database?\n\nExisting data will be kept and combined.`))return;
+  const msg=document.getElementById("restoreMsg");
+  msg.innerHTML=`<span style="color:#16213E;">Downloading ${esc(name)} and merging...</span>`;
+  const res=await api("/api/backup/merge-remote",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({source,file_id:fileId,name}),
+  });
+  if(!res)return;
+  if(res.ok){
+    msg.innerHTML=`<span style="color:#1E7A52;font-weight:700;">Merged ✓ Added ${res.kv_added} new, combined ${res.kv_merged} records, +${res.blobs_added} files. Reloading...</span>`;
+    toast("Backup merged! Reloading...");
+    setTimeout(()=>{window.location.href="/?tab=admin";},1400);
+  }else{
+    msg.innerHTML=`<span style="color:#B23A48;">${esc(res.error||"Merge failed")}</span>`;
+    toast(res.error||"Merge failed",true);
+  }
+}
+
+async function loadSyncAdminPanel(){
+  const statusEl=document.getElementById("syncStatusMsg");
+  if(!statusEl)return;
+  const res=await api("/api/sync/config");
+  if(!res||!res.config)return;
+  const c=res.config;
+  document.getElementById("syncEnabled").checked=!!c.enabled;
+  document.getElementById("syncOnChange").checked=(c.sync_on_change!==false);
+  document.getElementById("syncRemoteUrl").value=c.remote_url||"https://attendance-hit.onrender.com";
+  document.getElementById("syncIntervalSec").value=c.interval_seconds||60;
+  document.getElementById("syncRemoteUser").value=c.remote_user||"admin";
+  document.getElementById("syncRemotePass").placeholder=c.has_remote_pass?"Saved (leave blank to keep)":"Enter remote admin password";
+  document.getElementById("syncSecret").placeholder=c.has_sync_secret?"Saved (leave blank to keep)":"Leave blank if using Remote Admin Username & Password";
+  const badge=c.enabled?`<span class="badge bg">AUTO-SYNC ON</span>`:`<span class="badge bw">AUTO-SYNC OFF</span>`;
+  const lastStr=c.last_sync_ts?new Date(c.last_sync_ts*1000).toLocaleString():"Never";
+  const errHtml=c.last_error?`<div style="color:#B23A48;margin-top:4px;">Last sync error: ${esc(c.last_error)}</div>`:"";
+  const sumHtml=c.last_summary?`<div style="color:#1E7A52;margin-top:2px;">${esc(c.last_summary)}</div>`:"";
+  statusEl.innerHTML=`${badge} &nbsp; Last sync: <strong>${esc(lastStr)}</strong>${c.running?" &nbsp;·&nbsp; <em>Syncing now...</em>":""}${sumHtml}${errHtml}`;
+  renderSyncHistory(res.history||[]);
+}
+
+function renderSyncHistory(hist){
+  const el=document.getElementById("syncHistoryWrap");
+  if(!el)return;
+  if(!hist.length){el.innerHTML=`<div class="hint">No two-way sync activity recorded yet.</div>`;return;}
+  el.innerHTML=`<table><thead><tr><th>Time</th><th>Trigger</th><th>Status</th><th>Details</th></tr></thead><tbody>`+
+    hist.map(h=>`<tr>
+      <td style="font-size:12px;white-space:nowrap;">${esc((h.ts||"").replace("T"," "))}</td>
+      <td style="font-size:12px;">${esc(h.trigger||"")}</td>
+      <td><span class="badge ${h.status==="ok"?"bg":"bb"}">${esc((h.status||"").toUpperCase())}</span></td>
+      <td style="font-size:12px;">${esc(h.message||"")}</td>
+    </tr>`).join("")+`</tbody></table>`;
+}
+
+async function saveSyncSettings(quiet=false){
+  const msg=document.getElementById("syncConfigMsg");
+  const payload={
+    enabled:!!document.getElementById("syncEnabled").checked,
+    sync_on_change:!!document.getElementById("syncOnChange").checked,
+    remote_url:document.getElementById("syncRemoteUrl").value.trim(),
+    interval_seconds:parseInt(document.getElementById("syncIntervalSec").value||"60",10),
+    remote_user:document.getElementById("syncRemoteUser").value.trim()||"admin",
+    remote_pass:document.getElementById("syncRemotePass").value,
+    sync_secret:document.getElementById("syncSecret").value,
+  };
+  const res=await api("/api/sync/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  if(res&&res.ok){
+    document.getElementById("syncRemotePass").value="";
+    document.getElementById("syncSecret").value="";
+    if(!quiet){
+      toast("Two-way sync settings saved");
+      if(msg)msg.textContent="Saved ✓";
+    }
+    await loadSyncAdminPanel();
+    return true;
+  }
+  if(!quiet)toast((res&&res.error)||"Failed to save sync settings",true);
+  return false;
+}
+
+async function testSyncConn(){
+  const btn=document.getElementById("testSyncBtn");
+  const msg=document.getElementById("syncConfigMsg");
+  btn.disabled=true;btn.textContent="Testing...";
+  const payload={
+    remote_url:document.getElementById("syncRemoteUrl").value.trim(),
+    remote_user:document.getElementById("syncRemoteUser").value.trim()||"admin",
+    remote_pass:document.getElementById("syncRemotePass").value,
+    sync_secret:document.getElementById("syncSecret").value,
+  };
+  const res=await api("/api/sync/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  btn.disabled=false;btn.textContent="Test Connection";
+  if(res&&res.ok){
+    const txt=`Connected ✓ Remote has ${res.remote_kv_count} records and ${res.remote_blob_count} files.`;
+    if(msg)msg.innerHTML=`<span style="color:#1E7A52;font-weight:700;">${esc(txt)}</span>`;
+    toast("Remote server connection OK ✓");
+  }else{
+    const err=(res&&res.error)||"Connection failed";
+    if(msg)msg.innerHTML=`<span style="color:#B23A48;">${esc(err)}</span>`;
+    toast(err,true);
+  }
+}
+
+async function runSyncNow(){
+  await saveSyncSettings(true);
+  const btn=document.getElementById("runSyncNowBtn");
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span>Syncing...';
+  const res=await api("/api/sync/run-now",{method:"POST"});
+  btn.disabled=false;btn.innerHTML='&#128260; Sync Now';
+  if(res&&res.ok){
+    toast(res.message||"Sync complete ✓");
+  }else{
+    toast((res&&res.error)||"Sync failed",true);
+  }
+  await loadSyncAdminPanel();
+  await loadBackupStatus();
 }
 
 async function restoreFromUpload(){
