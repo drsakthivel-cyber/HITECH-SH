@@ -5902,6 +5902,327 @@ def _clean_cell_code(txt):
     t = re.sub(r"\s*/\s*", "/", t)
     return t
 
+_DAY_ALIAS_MAP = {
+    "mon": "Monday", "monday": "Monday",
+    "tue": "Tuesday", "tues": "Tuesday", "tuesday": "Tuesday",
+    "wed": "Wednesday", "weds": "Wednesday", "wednesday": "Wednesday",
+    "thu": "Thursday", "thur": "Thursday", "thurs": "Thursday", "thursday": "Thursday",
+    "fri": "Friday", "friday": "Friday",
+    "sat": "Saturday", "saturday": "Saturday",
+}
+_ROMAN_PERIOD_MAP = {"I": "1", "II": "2", "III": "3", "IV": "4", "V": "5", "VI": "6", "VII": "7"}
+
+def _canon_tt_day(raw):
+    txt = re.sub(r"[^a-z]+", " ", (raw or "").lower()).strip()
+    if not txt:
+        return ""
+    for tok in txt.split():
+        if tok in _DAY_ALIAS_MAP:
+            return _DAY_ALIAS_MAP[tok]
+    return ""
+
+def _is_continuation_cell(val):
+    if val is None:
+        return True
+    s = str(val).strip()
+    if not s:
+        return False
+    # Purely arrow/dash/marker continuation cells (e.g. "--->", "<- ->", "→")
+    stripped = re.sub(r"[\u2190-\u21ff\uf0df\uf0e0<>\-–—=\s\.]+", "", s)
+    return stripped == ""
+
+def _extract_period_num_from_hdr(cell_txt):
+    s = str(cell_txt or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if "break" in low or "lunch" in low:
+        return ""
+    # Strip time strings like 09:15am - 10:05am or 9.15-10.05 before checking digits
+    no_time = re.sub(r"\d{1,2}\s*[:.]\s*\d{2}(?:\s*(?:am|pm))?", " ", s, flags=re.I)
+    m = re.search(r"(?:^|[^a-z0-9])p\s*([1-7])(?:[^0-9]|$)", no_time, flags=re.I)
+    if m:
+        return m.group(1)
+    m2 = re.search(r"\b([1-7])\b", no_time)
+    if m2:
+        return m2.group(1)
+    for tok in re.findall(r"[A-Za-z]+", no_time):
+        u = tok.upper()
+        if u in _ROMAN_PERIOD_MAP:
+            return _ROMAN_PERIOD_MAP[u]
+    return ""
+
+def _row_text_lower(row):
+    return " ".join(re.sub(r"\s+", " ", str(c or "")).strip() for c in (row or [])).lower()
+
+def _is_grid_header_row(row):
+    joined = _row_text_lower(row)
+    if not joined:
+        return False
+    has_label = any(k in joined for k in ("hour", "period", "day", "break", "lunch", "9:15", "9.15", "09:15", "09.15"))
+    p_hits = sum(1 for c in row if _extract_period_num_from_hdr(c))
+    return p_hits >= 4 or (has_label and p_hits >= 2)
+
+def _is_sub_header_row(row):
+    joined = _row_text_lower(row)
+    if not joined:
+        return False
+    has_sub = any(k in joined for k in ("sub.", "sub ", "subject", "course", "code", "division"))
+    has_fac = any(k in joined for k in ("faculty", "staff", "incharge", "instructor", "curriculam", "curriculum", "title"))
+    return has_sub and has_fac
+
+def _classify_and_split_tables(tables):
+    grid_tbl, sub_tbl = None, None
+    for tbl in tables or []:
+        if not tbl:
+            continue
+        day_indices = [i for i, r in enumerate(tbl) if any(_canon_tt_day(c) for c in (r or [])[:2])]
+        sub_hdr_idx = next((i for i, r in enumerate(tbl) if _is_sub_header_row(r)), None)
+        if sub_hdr_idx is None:
+            sub_hdr_idx = next((i for i, r in enumerate(tbl) if any(k in _row_text_lower(r) for k in ("theory", "practical", "class advisor 1"))), None)
+
+        if day_indices and grid_tbl is None:
+            first_day = day_indices[0]
+            last_day = day_indices[-1]
+            # Find closest header row above first_day
+            hdr_start = max(0, first_day - 2)
+            for hi in range(first_day - 1, -1, -1):
+                if _is_grid_header_row(tbl[hi]):
+                    hdr_start = hi
+                    break
+            grid_tbl = tbl[hdr_start : last_day + 1]
+
+        if sub_hdr_idx is not None and sub_tbl is None:
+            # If sub_hdr_idx is below the grid inside the same combined table, slice from sub_hdr_idx
+            start_idx = sub_hdr_idx
+            if day_indices and sub_hdr_idx <= day_indices[-1]:
+                # Keep from sub_hdr_idx only if it's genuinely the subject table
+                start_idx = sub_hdr_idx
+            sub_tbl = tbl[start_idx:]
+
+        if grid_tbl is None:
+            flat = " ".join(_row_text_lower(r) for r in tbl[:6])
+            if "monday" in flat or "hour" in flat:
+                grid_tbl = tbl
+        if sub_tbl is None:
+            flat = " ".join(_row_text_lower(r) for r in tbl)
+            if ("sub" in flat or "course" in flat) and ("faculty" in flat or "curriculam" in flat or "curriculum" in flat or "incharge" in flat):
+                sub_tbl = tbl
+    return grid_tbl, sub_tbl
+
+def _group_words_into_lines(words, y_tol=4.0):
+    if not words:
+        return []
+    sorted_w = sorted(words, key=lambda w: (w["top"], w["x0"]))
+    lines = []
+    cur = [sorted_w[0]]
+    cur_top = sorted_w[0]["top"]
+    for w in sorted_w[1:]:
+        if abs(w["top"] - cur_top) <= y_tol:
+            cur.append(w)
+        else:
+            lines.append(sorted(cur, key=lambda x: x["x0"]))
+            cur = [w]
+            cur_top = w["top"]
+    if cur:
+        lines.append(sorted(cur, key=lambda x: x["x0"]))
+    return lines
+
+def _parse_tt_grid_from_words(page):
+    words = page.extract_words(keep_blank_chars=False, x_tolerance=2, y_tolerance=3) or []
+    if not words:
+        return None
+    lines = _group_words_into_lines(words, y_tol=4.5)
+    day_rows = []
+    for idx, ln in enumerate(lines):
+        # Check first two words of the line for a canonical day
+        day = ""
+        for w in ln[:2]:
+            day = _canon_tt_day(w["text"])
+            if day:
+                break
+        if day:
+            day_rows.append((idx, day, ln[0]["top"], max(w["bottom"] for w in ln)))
+    if len(day_rows) < 3:
+        return None
+
+    first_day_idx, _, first_day_top, _ = day_rows[0]
+    # Find the period header line(s) right above the first day row (must have >=4 period/break tokens)
+    cand_lines = [ln for ln in lines[:first_day_idx] if 0 < (first_day_top - ln[0]["top"]) <= 85]
+    hdr_lines = []
+    for ln in reversed(cand_lines):
+        hits = sum(1 for w in ln if _extract_period_num_from_hdr(w["text"]) or "break" in w["text"].lower() or "lunch" in w["text"].lower())
+        if hits >= 4:
+            hdr_lines.append(ln)
+            break
+    if not hdr_lines:
+        hdr_lines = cand_lines[-2:]
+    header_words = [w for ln in hdr_lines for w in ln]
+    col_anchors = []  # (x_center, label_type) where label_type is '1'..'7' or 'BRK'
+    for w in header_words:
+        txt = w["text"].strip()
+        low = txt.lower()
+        xc = (w["x0"] + w["x1"]) / 2.0
+        if "break" in low or "lunch" in low:
+            col_anchors.append((xc, "BRK"))
+            continue
+        pnum = _extract_period_num_from_hdr(txt)
+        if pnum:
+            col_anchors.append((xc, pnum))
+
+    # Deduplicate nearby anchors for the same period/break
+    col_anchors.sort(key=lambda a: a[0])
+    dedup = []
+    seen_p = set()
+    for xc, lbl in col_anchors:
+        if lbl != "BRK":
+            if lbl in seen_p:
+                continue
+            seen_p.add(lbl)
+        elif dedup and dedup[-1][1] == "BRK" and abs(xc - dedup[-1][0]) < 20:
+            continue
+        dedup.append((xc, lbl))
+
+    period_anchors = [(xc, lbl) for xc, lbl in dedup if lbl != "BRK"]
+    if len(period_anchors) < 5:
+        return None
+
+    # Day label right edge (left boundary for period 1)
+    day_x_end = max(lines[l_idx][0]["x1"] for l_idx, _, _, _ in day_rows)
+    all_anchors = dedup
+    bounds = []
+    for i, (xc, lbl) in enumerate(all_anchors):
+        left_x = (day_x_end + 2.0) if i == 0 else (all_anchors[i - 1][0] + xc) / 2.0
+        right_x = (page.width - 5) if i == len(all_anchors) - 1 else (xc + all_anchors[i + 1][0]) / 2.0
+        if lbl != "BRK":
+            bounds.append((lbl, left_x, right_x))
+
+    # Stop y-bound before subject table / advisor footer
+    stop_y = page.height
+    for ln in lines[day_rows[-1][0] + 1:]:
+        ltxt = " ".join(w["text"] for w in ln).lower()
+        if any(k in ltxt for k in ("sub.", "subject", "division", "class advisor", "faculty")):
+            stop_y = ln[0]["top"] - 2
+            break
+
+    avg_h = 26.0
+    if len(day_rows) >= 2:
+        avg_h = max(14.0, (day_rows[-1][2] - day_rows[0][2]) / max(1, len(day_rows) - 1))
+
+    hdr_row = ["Day / Hour"] + [f"P{lbl}" for lbl, _, _ in bounds]
+    synthetic = [hdr_row]
+    for di, (l_idx, day_name, d_top, _) in enumerate(day_rows):
+        y0 = (d_top - avg_h * 0.45) if di == 0 else ((day_rows[di - 1][2] + d_top) / 2.0)
+        y1 = min(stop_y, d_top + avg_h * 0.65) if di == len(day_rows) - 1 else ((d_top + day_rows[di + 1][2]) / 2.0)
+        row_words = [w for w in words if y0 <= (w["top"] + w["bottom"]) / 2.0 <= y1 and w["x0"] >= day_x_end - 2]
+        cells = [day_name]
+        for lbl, lx, rx in bounds:
+            # Match by word start x0 when left-aligned or center when centered
+            cwords = [w for w in row_words if lx <= w["x0"] < rx or lx <= (w["x0"] + w["x1"]) / 2.0 < rx]
+            # Avoid duplicating a word that already matched an earlier column via x0
+            cwords = [w for w in cwords if lx <= (w["x0"] + w["x1"]) / 2.0 < rx or (w["x0"] >= lx and w["x0"] < rx)]
+            cwords.sort(key=lambda w: (round(w["top"] / 4), w["x0"]))
+            cells.append(" ".join(w["text"] for w in cwords).strip())
+        # Deduplicate words that straddled a boundary: keep word in the column containing its x0 if left-aligned
+        # Propagate across arrow indicators if present (e.g. <- 26PH101/26CY101 -> or standalone "->")
+        for ci in range(1, len(cells)):
+            if _is_continuation_cell(cells[ci]) and ci > 1 and cells[ci - 1]:
+                cells[ci] = _clean_cell_code(cells[ci - 1])
+            elif cells[ci] and ("->" in cells[ci] or "→" in cells[ci] or "\uf0e0" in cells[ci]):
+                if ci + 1 < len(cells) and (not _clean_cell_code(cells[ci + 1]) or _is_continuation_cell(cells[ci + 1])):
+                    cells[ci + 1] = _clean_cell_code(cells[ci])
+        synthetic.append(cells)
+    return synthetic
+
+def _parse_sub_table_from_words(page):
+    words = page.extract_words(keep_blank_chars=False, x_tolerance=2, y_tolerance=3) or []
+    if not words:
+        return None
+    lines = _group_words_into_lines(words, y_tol=4.0)
+    hdr_idx = None
+    for idx, ln in enumerate(lines):
+        ltxt = " ".join(w["text"] for w in ln).lower()
+        if any(k in ltxt for k in ("sub", "course", "code")) and any(k in ltxt for k in ("faculty", "incharge", "staff", "curricul", "title")):
+            hdr_idx = idx
+            break
+    if hdr_idx is None:
+        return None
+    hdr_ln = lines[hdr_idx]
+    # Find column x starts from header line words
+    col_starts = []
+    for w in hdr_ln:
+        t = w["text"].lower()
+        if "div" in t:
+            col_starts.append(("div", w["x0"]))
+        elif "sub" in t or "code" in t or "course" in t:
+            if not any(k == "code" for k, _ in col_starts):
+                col_starts.append(("code", w["x0"]))
+            elif not any(k == "title" for k, _ in col_starts):
+                col_starts.append(("title", w["x0"]))
+        elif "title" in t or "name" in t:
+            if not any(k == "title" for k, _ in col_starts):
+                col_starts.append(("title", w["x0"]))
+        elif "hour" in t or "hrs" in t or "hr" == t:
+            if not any(k == "hrs" for k, _ in col_starts):
+                col_starts.append(("hrs", w["x0"]))
+        elif "fac" in t or "staff" in t or "incharge" in t:
+            if not any(k == "fac" for k, _ in col_starts):
+                col_starts.append(("fac", w["x0"]))
+    if len(col_starts) < 3:
+        return None
+    col_starts.sort(key=lambda c: c[1])
+    # Build (name, x_min, x_max)
+    cols = []
+    for i, (cname, cx) in enumerate(col_starts):
+        xmin = 0.0 if i == 0 else (cx - 12.0)
+        xmax = page.width if i == len(col_starts) - 1 else (col_starts[i + 1][1] - 12.0)
+        cols.append((cname, xmin, xmax))
+
+    synthetic = [[c[0] for c in cols]]
+    for ln in lines[hdr_idx + 1:]:
+        ltxt = " ".join(w["text"] for w in ln)
+        low = ltxt.lower()
+        if "class advisor 1" in low:
+            synthetic.append(["Class Advisor 1", re.sub(r".*?class\s*advisor\s*1\s*[:\-]?\s*", "", ltxt, flags=re.I).strip()])
+            continue
+        if "advisor 2" in low:
+            synthetic.append(["Advisor 2", re.sub(r".*?advisor\s*2\s*[:\-]?\s*", "", ltxt, flags=re.I).strip()])
+            continue
+        if any(k in low for k in ("hod", "principal", "time table incharge", "dean")):
+            break
+        row_cells = [""] * len(cols)
+        for w in ln:
+            for ci, (_, xmin, xmax) in enumerate(cols):
+                if xmin <= w["x0"] < xmax:
+                    row_cells[ci] = (row_cells[ci] + " " + w["text"]).strip()
+                    break
+        # Handle wrapped faculty/title continuation line (e.g. 2nd faculty on next line)
+        non_empty_idx = [ci for ci, val in enumerate(row_cells) if val]
+        if non_empty_idx and len(synthetic) > 1 and all(cols[ci][0] in ("fac", "title") for ci in non_empty_idx):
+            prev = synthetic[-1]
+            if len(prev) == len(cols):
+                for ci in non_empty_idx:
+                    sep = "\n" if cols[ci][0] == "fac" else " "
+                    prev[ci] = (prev[ci] + sep + row_cells[ci]).strip() if prev[ci] else row_cells[ci]
+                continue
+        if any(row_cells):
+            synthetic.append(row_cells)
+    return synthetic
+
+def _extract_advisors_from_text(text):
+    adv1, adv2 = "", ""
+    m1 = re.search(r"Class\s*Advisor\s*1\s*[:\-]?\s*([^\n\r]+)", text or "", re.I)
+    if m1:
+        val = re.sub(r"\s*(?:Class\s*)?Advisor\s*2.*$", "", m1.group(1), flags=re.I).strip(" :-\t")
+        if val:
+            adv1 = val
+    m2 = re.search(r"(?:Class\s*)?Advisor\s*2\s*[:\-]?\s*([^\n\r]+)", text or "", re.I)
+    if m2:
+        val = m2.group(1).strip(" :-\t")
+        if val:
+            adv2 = val
+    return adv1, adv2
+
 @app.route("/api/timetable/import-pdf", methods=["POST"])
 @login_required
 def api_timetable_import_pdf():
@@ -5919,6 +6240,8 @@ def api_timetable_import_pdf():
     by_norm = {_norm_staff_key(s.get("name", "")): s for s in staff_list}
     sections_list = get_sections()
     imported_sections = []
+    total_slots_imported = 0
+    total_subjects_imported = 0
 
     with pdf:
         for page in pdf.pages:
@@ -5937,49 +6260,127 @@ def api_timetable_import_pdf():
             room = m_room.group(1).strip() if m_room else ""
             wef = m_wef.group(1).strip() if m_wef else ""
 
-            tables = page.extract_tables() or []
-            grid_tbl, sub_tbl = None, None
-            for tbl in tables:
-                flat = " ".join(" ".join(str(c or "") for c in r) for r in tbl[:3]).lower()
-                if "monday" in flat or "hour" in flat:
-                    grid_tbl = tbl
-                elif "sub" in flat and ("faculty" in flat or "curriculam" in flat or "curriculum" in flat):
-                    sub_tbl = tbl
+            # Multi-strategy table extraction: default -> relaxed lines -> text strategy -> word coordinates
+            grid_tbl, sub_tbl = _classify_and_split_tables(page.extract_tables() or [])
+            if grid_tbl is None or sub_tbl is None:
+                relaxed = page.extract_tables({
+                    "vertical_strategy": "lines",
+                    "horizontal_strategy": "lines",
+                    "snap_tolerance": 6,
+                    "join_tolerance": 6,
+                    "intersection_tolerance": 6,
+                    "edge_min_length": 3,
+                }) or []
+                g2, s2 = _classify_and_split_tables(relaxed)
+                grid_tbl = grid_tbl or g2
+                sub_tbl = sub_tbl or s2
+            if grid_tbl is None or sub_tbl is None:
+                text_tbls = page.extract_tables({
+                    "vertical_strategy": "text",
+                    "horizontal_strategy": "text",
+                    "snap_tolerance": 5,
+                    "intersection_tolerance": 5,
+                }) or []
+                g3, s3 = _classify_and_split_tables(text_tbls)
+                grid_tbl = grid_tbl or g3
+                sub_tbl = sub_tbl or s3
+            if grid_tbl is None:
+                grid_tbl = _parse_tt_grid_from_words(page)
+            if sub_tbl is None:
+                sub_tbl = _parse_sub_table_from_words(page)
 
             # 1. Parse Subject-Faculty table first so we can link staff to slots
             sub_meta = []
             faculty_lookup = {}  # (code_upper, division_group) -> [staff_objs]
             advisor1, advisor2 = "", ""
             cur_div = "THEORY"
-            if sub_tbl:
-                for row in sub_tbl:
-                    cells = [re.sub(r"\s+", " ", str(c or "")).strip() for c in row]
+
+            def _parse_sub_table_rows(tbl_rows):
+                nonlocal advisor1, advisor2, cur_div
+                if not tbl_rows:
+                    return
+                # Detect column indices if a header row is present
+                col_map = None
+                start_r = 0
+                for ri, row in enumerate(tbl_rows):
+                    cells_l = [re.sub(r"\s+", " ", str(c or "")).strip().lower() for c in row]
+                    joined_l = " ".join(cells_l)
+                    if _is_sub_header_row(row) or (len(cells_l) <= 6 and "code" in cells_l and "fac" in joined_l):
+                        cm = {}
+                        for ci, cl in enumerate(cells_l):
+                            if "div" in cl and "div" not in cm:
+                                cm["div"] = ci
+                            elif ("sub" in cl and "code" in cl or cl in ("code", "course code", "sub. code", "sub code")) and "code" not in cm:
+                                cm["code"] = ci
+                            elif any(k in cl for k in ("title", "subject name", "subject title", "course name", "name")) and "title" not in cm:
+                                cm["title"] = ci
+                            elif any(k in cl for k in ("hour", "hrs")) and "hrs" not in cm:
+                                cm["hrs"] = ci
+                            elif any(k in cl for k in ("faculty", "staff", "incharge", "instructor")) and "fac" not in cm:
+                                cm["fac"] = ci
+                        if "code" in cm or "fac" in cm:
+                            col_map = cm
+                            start_r = ri + 1
+                            break
+
+                for row in tbl_rows[start_r:]:
+                    raw_cells = list(row or [])
+                    cells = [re.sub(r"\s+", " ", str(c or "")).strip() for c in raw_cells]
                     joined = " ".join(cells).lower()
-                    if "class advisor 1" in joined:
-                        advisor1 = cells[-1]
-                        _ensure_staff(staff_list, by_norm, advisor1, advisor_sec=sec)
+                    if "class advisor 1" in joined or "advisor 2" in joined:
+                        t_adv1, t_adv2 = _extract_advisors_from_text(text)
+                        if "class advisor 1" in joined:
+                            a1_idx = next((ci for ci, c in enumerate(cells) if "class advisor 1" in c.lower()), -1)
+                            a2_idx = next((ci for ci, c in enumerate(cells) if "advisor 2" in c.lower()), len(cells))
+                            seg1 = " ".join(c for c in cells[max(0, a1_idx):a2_idx] if c)
+                            val1 = re.sub(r".*?class\s*advisor\s*1\s*[:\-]?\s*", "", seg1, flags=re.I).strip(" :-\t")
+                            if t_adv1:
+                                val1 = t_adv1
+                            if val1:
+                                advisor1 = val1
+                                _ensure_staff(staff_list, by_norm, advisor1, advisor_sec=sec)
+                        if "advisor 2" in joined:
+                            a2_idx = next((ci for ci, c in enumerate(cells) if "advisor 2" in c.lower()), -1)
+                            seg2 = " ".join(c for c in cells[max(0, a2_idx):] if c)
+                            val2 = re.sub(r".*?(?:class\s*)?advisor\s*2\s*[:\-]?\s*", "", seg2, flags=re.I).strip(" :-\t")
+                            if t_adv2:
+                                val2 = t_adv2
+                            if val2:
+                                advisor2 = val2
+                                _ensure_staff(staff_list, by_norm, advisor2)
                         continue
-                    if "advisor 2" in joined:
-                        advisor2 = cells[-1]
-                        _ensure_staff(staff_list, by_norm, advisor2)
+                    if not any(cells) or _is_sub_header_row(row):
                         continue
-                    if not cells or "sub." in joined or "subject" in joined and "faculty" in joined:
-                        continue
-                    if cells[0]:
-                        div_u = cells[0].upper()
+
+                    if col_map:
+                        div_txt = cells[col_map["div"]] if "div" in col_map and col_map["div"] < len(cells) else ""
+                        code_raw = cells[col_map["code"]] if "code" in col_map and col_map["code"] < len(cells) else ""
+                        title = cells[col_map["title"]] if "title" in col_map and col_map["title"] < len(cells) else ""
+                        hrs = cells[col_map["hrs"]] if "hrs" in col_map and col_map["hrs"] < len(cells) else ""
+                        fac_i = col_map.get("fac")
+                        fac_raw = cells[fac_i] if fac_i is not None and fac_i < len(cells) else ""
+                        fac_orig = str(raw_cells[fac_i]) if fac_i is not None and fac_i < len(raw_cells) and raw_cells[fac_i] else fac_raw
+                    else:
+                        # Compact None gaps when no header column map exists
+                        div_txt = cells[0] if len(cells) > 0 else ""
+                        code_raw = cells[1] if len(cells) > 1 else ""
+                        title = cells[2] if len(cells) > 2 else ""
+                        hrs = cells[3] if len(cells) > 3 else ""
+                        fac_raw = cells[4] if len(cells) > 4 else ""
+                        fac_orig = str(raw_cells[4]) if len(raw_cells) > 4 and raw_cells[4] else fac_raw
+
+                    if div_txt:
+                        div_u = div_txt.upper()
                         if "THEORY" in div_u: cur_div = "THEORY"
                         elif "PRACTICAL" in div_u: cur_div = "PRACTICAL"
                         elif "TUTORIAL" in div_u: cur_div = "TUTORIAL"
                         elif "GENERAL" in div_u: cur_div = "GENERAL"
-                    code = cells[1].replace(" ", "") if len(cells) > 1 else ""
-                    title = cells[2] if len(cells) > 2 else ""
-                    hrs = cells[3] if len(cells) > 3 else ""
-                    fac_raw = cells[4] if len(cells) > 4 else ""
+                    code = code_raw.replace(" ", "")
                     if not code and title.upper() == "SPORTS":
                         code = "SPORTS"
-                    if not code:
+                    if not code or code.lower() in ("total", "hrs", "hours", "sub.code", "subcode"):
                         continue
-                    fac_lines = [ln.strip() for ln in str(row[4] if len(row) > 4 and row[4] else fac_raw).splitlines() if ln.strip()]
+                    fac_lines = [ln.strip() for ln in fac_orig.splitlines() if ln.strip()]
                     st_objs = [_ensure_staff(staff_list, by_norm, fl, subj_code=code) for fl in fac_lines]
                     st_objs = [s for s in st_objs if s]
                     sub_meta.append({
@@ -5994,49 +6395,82 @@ def api_timetable_import_pdf():
                     if (code.upper(), "ANY") not in faculty_lookup:
                         faculty_lookup[(code.upper(), "ANY")] = (title or code, st_objs, cur_div.title())
 
+            _parse_sub_table_rows(sub_tbl)
+            if not sub_meta:
+                w_sub = _parse_sub_table_from_words(page)
+                if w_sub and w_sub is not sub_tbl:
+                    _parse_sub_table_rows(w_sub)
+
+            if not advisor1 or not advisor2:
+                t_adv1, t_adv2 = _extract_advisors_from_text(text)
+                if not advisor1 and t_adv1:
+                    advisor1 = t_adv1
+                    _ensure_staff(staff_list, by_norm, advisor1, advisor_sec=sec)
+                if not advisor2 and t_adv2:
+                    advisor2 = t_adv2
+                    _ensure_staff(staff_list, by_norm, advisor2)
+
             # 2. Parse Weekly Grid Table
-            sec_sched = {}
-            if grid_tbl:
-                # Identify period column indices from header row
-                hdr = grid_tbl[0]
+            def _parse_grid_rows(tbl_rows):
+                out_sched = {}
+                if not tbl_rows or len(tbl_rows) < 2:
+                    return out_sched
+                # Locate header row and first day row
+                hdr_idx = 0
+                day_col = 0
+                for ri, r in enumerate(tbl_rows):
+                    for ci in range(min(2, len(r or []))):
+                        if _canon_tt_day(r[ci]):
+                            day_col = ci
+                            hdr_idx = max(0, ri - 1)
+                            break
+                    else:
+                        if _is_grid_header_row(r):
+                            hdr_idx = ri
+                        continue
+                    break
+
+                hdr = tbl_rows[hdr_idx]
                 period_cols = []
                 for ci, cell in enumerate(hdr):
-                    ct = str(cell or "").lower()
-                    if ci == 0 or "break" in ct or "lunch" in ct:
+                    if ci <= day_col:
                         continue
-                    m_p = re.search(r"\b([1-7])\b", ct)
-                    if m_p:
-                        period_cols.append((ci, m_p.group(1)))
-                if len(period_cols) < 7:
-                    # Fallback: exclude break columns by checking all rows for "break"/"lunch"
+                    ct = str(cell or "").lower()
+                    if "break" in ct or "lunch" in ct:
+                        continue
+                    p_hit = _extract_period_num_from_hdr(cell)
+                    if not p_hit and hdr_idx + 1 < len(tbl_rows) and len(tbl_rows[hdr_idx + 1]) > ci:
+                        if not _canon_tt_day(tbl_rows[hdr_idx + 1][day_col] if len(tbl_rows[hdr_idx + 1]) > day_col else ""):
+                            p_hit = _extract_period_num_from_hdr(tbl_rows[hdr_idx + 1][ci])
+                    if p_hit:
+                        period_cols.append((ci, p_hit))
+                if len(period_cols) < 5:
                     period_cols = []
                     p_num = 1
-                    for ci in range(1, len(hdr)):
-                        col_txt = " ".join(str(r[ci] or "") for r in grid_tbl if len(r) > ci).lower()
+                    for ci in range(day_col + 1, len(hdr)):
+                        col_txt = " ".join(str(r[ci] or "") for r in tbl_rows[hdr_idx:] if len(r) > ci).lower()
                         if "break" in col_txt or "lunch" in col_txt:
                             continue
                         if p_num <= 7:
                             period_cols.append((ci, str(p_num)))
                             p_num += 1
 
-                for row in grid_tbl[1:]:
-                    if not row:
+                for row in tbl_rows[hdr_idx + 1:]:
+                    if not row or len(row) <= day_col:
                         continue
-                    day_raw = str(row[0] or "").strip().title()
-                    if day_raw not in TT_DAYS:
+                    day_raw = _canon_tt_day(row[day_col])
+                    if not day_raw:
                         continue
                     day_sched = {}
-                    # Build raw tokens for the 7 periods, propagating merged (None) cells
                     raw_vals = []
                     for ci, pnum in period_cols:
                         val = row[ci] if len(row) > ci else None
                         raw_vals.append((pnum, val))
 
-                    # Count consecutive occurrences of codes to detect Practical (2-3 hr blocks)
                     resolved = []
                     last_code = ""
                     for idx, (pnum, val) in enumerate(raw_vals):
-                        if val is None and last_code:
+                        if _is_continuation_cell(val) and last_code:
                             code_clean = last_code
                         else:
                             code_clean = _clean_cell_code(val)
@@ -6070,9 +6504,22 @@ def api_timetable_import_pdf():
                             "slot_type": "Practical" if is_block else stype,
                             "room": room,
                         }
-                    sec_sched[day_raw] = day_sched
+                    if day_sched:
+                        out_sched[day_raw] = day_sched
+                return out_sched
 
-            tt["schedules"][sec] = sec_sched
+            sec_sched = _parse_grid_rows(grid_tbl)
+            if not sec_sched:
+                w_grid = _parse_tt_grid_from_words(page)
+                if w_grid and w_grid is not grid_tbl:
+                    sec_sched = _parse_grid_rows(w_grid)
+
+            sec_slot_count = sum(len(d) for d in sec_sched.values())
+            total_slots_imported += sec_slot_count
+            total_subjects_imported += len(sub_meta)
+
+            if sec_sched or sec not in tt["schedules"]:
+                tt["schedules"][sec] = sec_sched
             tt["meta"][sec] = {
                 "room": room,
                 "wef": wef,
@@ -6090,6 +6537,8 @@ def api_timetable_import_pdf():
         "ok": True,
         "sections": imported_sections,
         "count": len(imported_sections),
+        "slots_imported": total_slots_imported,
+        "subjects_imported": total_subjects_imported,
         "staff_total": len(staff_list),
     })
 

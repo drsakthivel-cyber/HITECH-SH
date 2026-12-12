@@ -221,7 +221,7 @@ let curSlot = null;
 
 function esc(s){return String(s||"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
 async function api(url, opts={}){
-  const r = await fetch(url, opts);
+  const r = await fetch(url, {cache: "no-store", ...opts});
   if(r.status === 401){ window.location.href = "/login"; return null; }
   return r;
 }
@@ -490,7 +490,17 @@ document.getElementById("pdfFile").onchange = async (e) => {
   if(!res) return;
   const d = await res.json();
   if(!res.ok){ showMsg("bulkMsg", d.error||"PDF import failed", "err"); return; }
-  showMsg("bulkMsg", `Imported ${d.count} section(s): ${(d.sections||[]).join(", ")}. Total Staff in DB: ${d.staff_total}.`, "ok");
+  if(!d.count){
+    showMsg("bulkMsg", "No timetable sections found in the uploaded PDF. Ensure the PDF has selectable text with 'Class : ...' headers.", "err");
+    return;
+  }
+  const slots = d.slots_imported ?? 0;
+  const subs = d.subjects_imported ?? 0;
+  if(slots === 0){
+    showMsg("bulkMsg", `Found ${d.count} section(s) (${(d.sections||[]).join(", ")}), but 0 timetable slots were extracted. The PDF tables may be scanned images or use an unsupported layout.`, "warn");
+  } else {
+    showMsg("bulkMsg", `Imported ${d.count} section(s) (${slots} period slots, ${subs} subject mappings): ${(d.sections||[]).join(", ")}. Total Staff in DB: ${d.staff_total}.`, "ok");
+  }
   await reloadAll(d.sections?.[0]);
 };
 
