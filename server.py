@@ -1556,7 +1556,11 @@ def _public_sync_config(cfg):
     }
 
 def _sync_headers(cfg):
-    hdrs = {"Content-Type": "application/json", "Accept": "application/json"}
+    hdrs = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "HIT-Attendance-Sync/1.0",
+    }
     if cfg.get("sync_secret"):
         hdrs["X-Sync-Secret"] = cfg["sync_secret"]
     if cfg.get("remote_user") and cfg.get("remote_pass"):
@@ -1577,7 +1581,7 @@ def _sync_request(cfg, path, payload=None, timeout=60):
 
 def test_sync_connection(cfg=None):
     cfg = cfg or get_sync_config()
-    res = _sync_request(cfg, "/api/sync/manifest", payload=None, timeout=30)
+    res = _sync_request(cfg, "/api/sync/manifest", payload=None, timeout=60)
     if not res.get("ok"):
         raise RuntimeError(res.get("error") or "Remote server did not confirm sync readiness.")
     return {

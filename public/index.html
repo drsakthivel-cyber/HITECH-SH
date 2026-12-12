@@ -2191,21 +2191,31 @@ async function saveSyncSettings(quiet=false){
 async function testSyncConn(){
   const btn=document.getElementById("testSyncBtn");
   const msg=document.getElementById("syncConfigMsg");
-  btn.disabled=true;btn.textContent="Testing...";
+  btn.disabled=true;btn.textContent="Testing (may take 30s if Render is waking)...";
   const payload={
     remote_url:document.getElementById("syncRemoteUrl").value.trim(),
     remote_user:document.getElementById("syncRemoteUser").value.trim()||"admin",
     remote_pass:document.getElementById("syncRemotePass").value,
     sync_secret:document.getElementById("syncSecret").value,
   };
-  const res=await api("/api/sync/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  let res=null, rawErr="";
+  try{
+    const r=await fetch("/api/sync/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    if(r.status===401){window.location.href="/login";return;}
+    const txt=await r.text();
+    try{res=JSON.parse(txt);}catch(_){
+      rawErr=r.status===404
+        ?"HTTP 404 — Update server.py and restart the local server on this PC first."
+        :`HTTP ${r.status}: ${txt.slice(0,180)}`;
+    }
+  }catch(e){rawErr="Network error: "+e.message;}
   btn.disabled=false;btn.textContent="Test Connection";
   if(res&&res.ok){
     const txt=`Connected ✓ Remote has ${res.remote_kv_count} records and ${res.remote_blob_count} files.`;
     if(msg)msg.innerHTML=`<span style="color:#1E7A52;font-weight:700;">${esc(txt)}</span>`;
     toast("Remote server connection OK ✓");
   }else{
-    const err=(res&&res.error)||"Connection failed";
+    const err=(res&&res.error)||rawErr||"Connection failed";
     if(msg)msg.innerHTML=`<span style="color:#B23A48;">${esc(err)}</span>`;
     toast(err,true);
   }
