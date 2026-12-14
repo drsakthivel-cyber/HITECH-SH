@@ -8075,18 +8075,94 @@ def api_hr_export_excel():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+def _get_lan_ips():
+    """Return a list of active non-loopback IPv4 addresses for LAN sharing."""
+    import socket
+    ips = []
+    for target in ("10.255.255.255", "192.168.1.1"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect((target, 1))
+                primary = s.getsockname()[0]
+                if primary and not primary.startswith(("127.", "169.254.")) and primary not in ips:
+                    ips.append(primary)
+                    break
+            finally:
+                s.close()
+        except Exception:
+            pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith(("127.", "169.254.")) and ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
+    return ips
+
+
+def _ensure_windows_firewall(port=5000):
+    """Best-effort check/open for Windows Firewall TCP port when running on Windows.
+    Returns True if the firewall allow rule is present, False otherwise."""
+    if os.name != "nt":
+        return True
+    import subprocess, sys
+    rule_name = f"HIT Attendance Server (TCP-In {port})"
+    try:
+        chk = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+            capture_output=True, text=True, timeout=5
+        )
+        if chk.returncode == 0:
+            return True
+        add_port = subprocess.run(
+            [
+                "netsh", "advfirewall", "firewall", "add", "rule",
+                f"name={rule_name}", "dir=in", "action=allow",
+                "protocol=TCP", f"localport={port}", "profile=any"
+            ],
+            capture_output=True, text=True, timeout=5
+        )
+        seen_exes = []
+        for exe in (sys.executable, getattr(sys, "_base_executable", ""), os.path.realpath(sys.executable)):
+            if exe and os.path.exists(exe) and exe not in seen_exes:
+                seen_exes.append(exe)
+                subprocess.run(
+                    [
+                        "netsh", "advfirewall", "firewall", "add", "rule",
+                        "name=HIT Attendance Python", "dir=in", "action=allow",
+                        f"program={exe}", "profile=any"
+                    ],
+                    capture_output=True, text=True, timeout=5
+                )
+        return add_port.returncode == 0
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
     debug_mode = os.environ.get("FLASK_DEBUG", "0") == "1"
+    port = int(os.environ.get("PORT", 5000))
+    fw_ok = _ensure_windows_firewall(port)
+    lan_ips = _get_lan_ips()
     print("="*62)
     print("  HIT Attendance & Marks System — Final v5")
     print("  Hindusthan Institute of Technology, Coimbatore")
     print("="*62)
-    print(f"  URL    : http://0.0.0.0:5000")
-    print(f"  Share  : http://<your-wifi-ip>:5000")
-    print(f"  Admin  : admin  /  admin123")
-    print(f"  Staff  : staff1 /  staff123")
+    print(f"  This PC      : http://localhost:{port}")
+    if lan_ips:
+        for idx, ip in enumerate(lan_ips):
+            label = "Other PCs/LAN" if idx == 0 else "Alt LAN IP   "
+            print(f"  {label}: http://{ip}:{port}")
+    else:
+        print(f"  Other PCs/LAN: http://<your-lan-ip>:{port}")
+    print(f"  Admin        : admin  /  admin123")
+    print(f"  Staff        : staff1 /  staff123")
+    if not fw_ok:
+        print("  [!] Firewall : Port rule not active — other PCs may be blocked.")
+        print("                 Right-click fix_network_access.bat -> Run as admin.")
     if debug_mode:
-        print("  Mode   : DEV (auto-reload on file changes, full error tracebacks in browser)")
-    port = int(os.environ.get("PORT", 5000))
+        print("  Mode         : DEV (auto-reload on file changes, full error tracebacks in browser)")
     print("="*62)
     app.run(host="0.0.0.0", port=port, debug=debug_mode, threaded=True)
