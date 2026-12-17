@@ -475,9 +475,11 @@ STUDENTS_FILE = DATA / "students.json"
 CONFIG_FILE   = DATA / "config.json"
 USERS_FILE    = DATA / "users.json"
 SUBJECT_GROUPS_FILE = DATA / "subject_groups.json"
-STAFF_FILE     = DATA / "staff.json"
-TIMETABLE_FILE = DATA / "timetable.json"
-SUBS_FILE      = DATA / "substitutions.json"
+STAFF_FILE          = DATA / "staff.json"
+TIMETABLE_FILE      = DATA / "timetable.json"
+TIMETABLE_GEN_FILE  = DATA / "timetable_generator.json"
+TIMETABLE_TERMS_FILE = DATA / "timetable_terms.json"
+SUBS_FILE           = DATA / "substitutions.json"
 IQAC_FILE      = DATA / "iqac_files.json"
 HR_FILE        = DATA / "hr_recruitment.json"
 
@@ -1252,7 +1254,7 @@ def _smart_merge_kv(key, local_val, remote_val, prefer="remote"):
 
     if key == "students.json":
         return _merge_students(local_val, remote_val, prefer=prefer)
-    if key in ("staff.json", "subject_groups.json", "substitutions.json"):
+    if key in ("staff.json", "subject_groups.json", "substitutions.json", "timetable_terms.json"):
         return _merge_list_by_id(local_val, remote_val, id_field="id", prefer=prefer)
     if key == "student_profile_fields.json":
         return _merge_list_by_id(local_val, remote_val, id_field="key", prefer=prefer)
@@ -5589,18 +5591,28 @@ def save_timetable(tt):
 @login_required
 def api_timetable_get():
     tt = get_timetable()
+    cfg = get_config()
     section = request.args.get("section", "").strip()
     schedules = tt["schedules"]
     meta = tt.get("meta", {})
     if section:
         schedules = {section: schedules.get(section, {})}
         meta = {section: meta.get(section, {})}
+    depts = sorted({
+        *(s.get("department", "").strip() for s in get_staff_list() if s.get("department")),
+        *(m.get("department", "").strip() for m in tt.get("meta", {}).values() if isinstance(m, dict) and m.get("department")),
+    })
     return jsonify({
         "days": TT_DAYS,
         "periods": tt["periods"],
         "schedules": schedules,
         "meta": meta,
         "sections": get_sections(),
+        "departments": depts,
+        "college_name": cfg.get("college_name", "Hindusthan Institute of Technology"),
+        "department_name": cfg.get("department_name", ""),
+        "academic_year": (tt.get("term_meta") or {}).get("academic_year") or cfg.get("academic_year", ""),
+        "semester": (tt.get("term_meta") or {}).get("semester") or cfg.get("semester", ""),
     })
 
 @app.route("/api/timetable/meta", methods=["POST"])
@@ -5612,7 +5624,7 @@ def api_timetable_meta():
         return jsonify({"error": "Section is required"}), 400
     tt = get_timetable()
     m = tt["meta"].setdefault(section, {})
-    for k in ("room", "wef", "advisor1", "advisor2", "academic_year", "semester"):
+    for k in ("room", "wef", "advisor1", "advisor2", "academic_year", "semester", "department"):
         if k in d:
             m[k] = str(d[k] or "").strip()
     if "subjects" in d and isinstance(d["subjects"], list):
@@ -5791,7 +5803,7 @@ def api_timetable_export():
                 found = ""
                 for sec, days in tt["schedules"].items():
                     slot = (days.get(day) or {}).get(pnum)
-                    if slot and slot.get("staff_id") == staff_id:
+                    if slot and (slot.get("staff_id") == staff_id or slot.get("staff2_id") == staff_id):
                         found = f"{sec}\n{slot.get('subject_code') or slot.get('subject_name')}" + (f"\n[{slot['room']}]" if slot.get("room") else "")
                         break
                 row.append(found or "—")
@@ -6625,6 +6637,1050 @@ def api_timetable_import_excel():
     save_timetable(tt)
     background_backup("timetable_import_excel")
     return jsonify({"ok": True, "slots": slots_added, "sections": sorted(updated_secs)})
+
+
+# ── Generalized Timetable Generator & Term Snapshots ─────────────────────────
+def _infer_dept_from_section(sec):
+    s = (sec or "").strip()
+    if not s:
+        return ""
+    if "-" in s:
+        return s.split("-", 1)[0].strip()
+    return s
+
+def get_tt_generator_config():
+    cfg = get_config()
+    tt = get_timetable()
+    saved = load_json(TIMETABLE_GEN_FILE, None)
+    all_secs = get_sections()
+    meta_map = tt.get("meta") or {}
+
+    if not isinstance(saved, dict):
+        saved = {}
+
+    settings = saved.get("settings") if isinstance(saved.get("settings"), dict) else {}
+    default_settings = {
+        "academic_year": (tt.get("term_meta") or {}).get("academic_year") or cfg.get("academic_year", "2026-2027"),
+        "semester": (tt.get("term_meta") or {}).get("semester") or "II Semester",
+        "wef": (tt.get("term_meta") or {}).get("wef") or "",
+        "active_days": list(TT_DAYS),
+        "sat_max_period": 7,
+        "max_staff_hours_per_day": 5,
+        "max_consecutive_same_theory": 1,
+        "allow_lab_across_break": True,
+        "archive_current": True,
+        "sync_subject_groups": False,
+    }
+    for k, v in default_settings.items():
+        if k not in settings:
+            settings[k] = v
+
+    saved_secs = saved.get("sections") if isinstance(saved.get("sections"), list) else []
+    if saved_secs:
+        merged_secs = []
+        for prev in saved_secs:
+            if not isinstance(prev, dict) or not (prev.get("section") or "").strip():
+                continue
+            sec = prev["section"].strip()
+            m = meta_map.get(sec, {}) if isinstance(meta_map.get(sec), dict) else {}
+            merged_secs.append({
+                "section": sec,
+                "department": prev.get("department") or m.get("department") or _infer_dept_from_section(sec),
+                "semester": prev.get("semester") or m.get("semester") or settings["semester"],
+                "room": prev.get("room") if prev.get("room") is not None else m.get("room", ""),
+                "advisor1": prev.get("advisor1") if prev.get("advisor1") is not None else m.get("advisor1", ""),
+                "advisor2": prev.get("advisor2") if prev.get("advisor2") is not None else m.get("advisor2", ""),
+                "enabled": prev.get("enabled", True),
+            })
+    else:
+        merged_secs = []
+        for sec in all_secs:
+            m = meta_map.get(sec, {}) if isinstance(meta_map.get(sec), dict) else {}
+            merged_secs.append({
+                "section": sec,
+                "department": m.get("department") or _infer_dept_from_section(sec),
+                "semester": m.get("semester") or settings["semester"],
+                "room": m.get("room", ""),
+                "advisor1": m.get("advisor1", ""),
+                "advisor2": m.get("advisor2", ""),
+                "enabled": True,
+            })
+
+    allocations = saved.get("allocations") if isinstance(saved.get("allocations"), list) else []
+    staff_constraints = saved.get("staff_constraints") if isinstance(saved.get("staff_constraints"), list) else []
+
+    return {
+        "settings": settings,
+        "sections": merged_secs,
+        "allocations": allocations,
+        "staff_constraints": staff_constraints,
+    }
+
+def save_tt_generator_config(data):
+    save_json(TIMETABLE_GEN_FILE, data)
+
+def get_tt_terms():
+    terms = load_json(TIMETABLE_TERMS_FILE, [])
+    return terms if isinstance(terms, list) else []
+
+def save_tt_terms(terms):
+    save_json(TIMETABLE_TERMS_FILE, terms)
+
+def _archive_current_timetable(label=""):
+    tt = get_timetable()
+    has_slots = any(bool(days) for days in (tt.get("schedules") or {}).values())
+    if not has_slots:
+        return None
+    tm = tt.get("term_meta") or {}
+    cfg = get_config()
+    auto_label = label or f"{tm.get('academic_year') or cfg.get('academic_year', '')} — {tm.get('semester') or cfg.get('semester', 'Archived')}".strip(" —")
+    if not auto_label:
+        auto_label = f"Snapshot {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    terms = get_tt_terms()
+    rec = {
+        "id": f"term_{uuid.uuid4().hex[:8]}",
+        "label": auto_label,
+        "academic_year": tm.get("academic_year") or cfg.get("academic_year", ""),
+        "semester": tm.get("semester") or cfg.get("semester", ""),
+        "wef": tm.get("wef", ""),
+        "saved_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "sections_count": len([s for s, d in (tt.get("schedules") or {}).items() if d]),
+        "timetable": json.loads(json.dumps(tt)),
+    }
+    terms.insert(0, rec)
+    save_tt_terms(terms[:20])
+    return rec
+
+def _parse_fixed_slots(raw_txt, active_days, valid_pnums):
+    """Parse expressions like 'Monday-1, Wed-P7, Sat-5..7' into [(day, pnum), ...]."""
+    if not raw_txt:
+        return []
+    out = []
+    valid_set = set(str(p) for p in valid_pnums)
+    active_set = set(active_days)
+    for part in re.split(r"[,;\n]+", str(raw_txt)):
+        tok = part.strip()
+        if not tok:
+            continue
+        m = re.match(r"^([A-Za-z]+)\s*[-:/\s]\s*P?(\d)(?:\s*(?:\.\.|-|to)\s*P?(\d))?$", tok, re.I)
+        if not m:
+            continue
+        day = _canon_tt_day(m.group(1))
+        if not day or day not in active_set:
+            continue
+        p_start = int(m.group(2))
+        p_end = int(m.group(3)) if m.group(3) else p_start
+        for pn in range(min(p_start, p_end), max(p_start, p_end) + 1):
+            ps = str(pn)
+            if ps in valid_set and (day, ps) not in out:
+                out.append((day, ps))
+    return out
+
+def _parse_block_sizes(weekly_hours, slot_type, block_pattern=""):
+    hrs = max(0, int(weekly_hours or 0))
+    if hrs == 0:
+        return []
+    pat = (block_pattern or "").strip().lower()
+    if pat and pat != "auto":
+        nums = [int(x) for x in re.findall(r"\d+", pat) if int(x) > 0]
+        if nums:
+            total = sum(nums)
+            if total == hrs:
+                return nums
+            if total < hrs:
+                return nums + [1] * (hrs - total)
+            # Trim excess gracefully
+            trimmed, acc = [], 0
+            for n in nums:
+                if acc + n <= hrs:
+                    trimmed.append(n)
+                    acc += n
+            if acc < hrs:
+                trimmed.extend([1] * (hrs - acc))
+            return trimmed
+    if (slot_type or "").lower() == "practical":
+        if hrs == 1:
+            return [1]
+        if hrs == 2:
+            return [2]
+        if hrs == 3:
+            return [3]
+        if hrs == 4:
+            return [2, 2]
+        if hrs == 5:
+            return [3, 2]
+        if hrs == 6:
+            return [3, 3]
+        blocks = []
+        rem = hrs
+        while rem >= 3:
+            blocks.append(3)
+            rem -= 3
+        if rem == 2:
+            blocks.append(2)
+        elif rem == 1:
+            if blocks:
+                blocks[-1] -= 1
+                blocks.append(2)
+            else:
+                blocks.append(1)
+        return blocks
+    return [1] * hrs
+
+def _resolve_gen_staff(staff_list, by_norm, by_code, raw_ref, dept="", subj_code=""):
+    ref = re.sub(r"\s+", " ", (raw_ref or "").strip())
+    if not ref:
+        return None
+    # Check code first
+    st = by_code.get(ref.upper())
+    if not st:
+        name_part, parsed_dept = _parse_faculty_entry(ref)
+        eff_dept = (dept or parsed_dept or "").strip()
+        st = by_norm.get(_norm_staff_key(name_part))
+        if not st:
+            st = _ensure_staff(staff_list, by_norm, f"{name_part} / {eff_dept}" if eff_dept else name_part, subj_code=subj_code)
+            if st:
+                by_code[st["staff_code"].upper()] = st
+        else:
+            if eff_dept and not st.get("department"):
+                st["department"] = eff_dept
+            if subj_code and subj_code not in st.get("subjects", []):
+                st.setdefault("subjects", []).append(subj_code)
+    else:
+        if dept and not st.get("department"):
+            st["department"] = dept
+        if subj_code and subj_code not in st.get("subjects", []):
+            st.setdefault("subjects", []).append(subj_code)
+    return st
+
+def _run_timetable_scheduler(gen_cfg, tt, staff_list, seed=None):
+    import random
+    rng = random.Random(seed) if seed is not None else random.Random()
+
+    settings = gen_cfg.get("settings") or {}
+    active_days = [d for d in (settings.get("active_days") or TT_DAYS) if d in TT_DAYS]
+    if not active_days:
+        active_days = list(TT_DAYS)
+    periods = tt.get("periods") or DEFAULT_TT_PERIODS
+    pnums = [str(p["num"]) for p in periods]
+    fn_pnums = [str(p["num"]) for p in periods if str(p.get("session", "FN")).upper() == "FN"]
+    an_pnums = [str(p["num"]) for p in periods if str(p.get("session", "FN")).upper() == "AN"]
+    sat_max_p = int(settings.get("sat_max_period") or len(periods))
+    max_staff_per_day = int(settings.get("max_staff_hours_per_day") or 6)
+    allow_lab_across_break = bool(settings.get("allow_lab_across_break", True))
+
+    sec_entries = [s for s in (gen_cfg.get("sections") or []) if s.get("enabled", True) and (s.get("section") or "").strip()]
+    target_secs = [s["section"].strip() for s in sec_entries]
+    sec_info = {s["section"].strip(): s for s in sec_entries}
+    if not target_secs:
+        return {"ok": False, "error": "No enabled sections configured to generate."}
+
+    # Available (day, pnum) slots per section
+    def valid_pnums_for_day(day):
+        if day == "Saturday" and sat_max_p < len(periods):
+            return [str(p["num"]) for p in periods if int(p["num"]) <= sat_max_p]
+        return list(pnums)
+
+    # Expand allocations (supports single section, comma-separated, or ALL / DEPT)
+    by_norm = {_norm_staff_key(s.get("name", "")): s for s in staff_list}
+    by_code = {s.get("staff_code", "").upper(): s for s in staff_list}
+    sec_norm_map = {s.lower(): s for s in target_secs}
+
+    expanded = []
+    warnings = []
+    for raw_a in (gen_cfg.get("allocations") or []):
+        sec_spec = (raw_a.get("section") or "").strip()
+        if not sec_spec:
+            continue
+        alloc_dept = (raw_a.get("department") or "").strip()
+        code = (raw_a.get("subject_code") or "").strip()
+        name = (raw_a.get("subject_name") or "").strip()
+        if not code and not name:
+            continue
+        if not code:
+            code = name.upper()[:12]
+        if not name:
+            name = code
+
+        if sec_spec.upper() in ("ALL", "*"):
+            matched_secs = list(target_secs)
+        elif sec_spec.upper() == "DEPT" and alloc_dept:
+            matched_secs = [s for s in target_secs if (sec_info[s].get("department") or "").strip().lower() == alloc_dept.lower()]
+        else:
+            matched_secs = []
+            for tok in re.split(r"[,;]+", sec_spec):
+                t = tok.strip()
+                if not t:
+                    continue
+                if t.lower() in sec_norm_map:
+                    matched_secs.append(sec_norm_map[t.lower()])
+
+        if not matched_secs:
+            continue
+
+        hrs = int(raw_a.get("weekly_hours") or 0)
+        if hrs <= 0:
+            continue
+
+        stype = (raw_a.get("slot_type") or raw_a.get("division") or "Theory").strip().title()
+        if stype not in ("Theory", "Practical", "Tutorial", "General"):
+            stype = "Theory"
+
+        st1 = _resolve_gen_staff(staff_list, by_norm, by_code, raw_a.get("staff_name", ""), raw_a.get("staff_dept", ""), code)
+        st2 = _resolve_gen_staff(staff_list, by_norm, by_code, raw_a.get("staff2_name", ""), raw_a.get("staff2_dept", ""), code)
+
+        for sec in matched_secs:
+            sec_room = (sec_info[sec].get("room") or "").strip()
+            custom_room = (raw_a.get("room") or "").strip()
+            eff_room = custom_room or sec_room
+            is_shared_room = bool(custom_room and custom_room.lower() != sec_room.lower())
+            cap = max(1, int(raw_a.get("room_capacity") or 1))
+            expanded.append({
+                "section": sec,
+                "department": alloc_dept or sec_info[sec].get("department") or "",
+                "semester": (raw_a.get("semester") or sec_info[sec].get("semester") or settings.get("semester") or "").strip(),
+                "subject_code": code,
+                "subject_name": name,
+                "slot_type": stype,
+                "weekly_hours": hrs,
+                "block_pattern": (raw_a.get("block_pattern") or "auto").strip(),
+                "staff_id": st1["id"] if st1 else "",
+                "staff_name": st1["name"] if st1 else (raw_a.get("staff_name") or "").strip(),
+                "staff2_id": st2["id"] if st2 else "",
+                "staff2_name": st2["name"] if st2 else (raw_a.get("staff2_name") or "").strip(),
+                "room": eff_room,
+                "is_shared_room": is_shared_room,
+                "room_capacity": cap,
+                "fixed_slots": _parse_fixed_slots(raw_a.get("fixed_slots", ""), active_days, pnums),
+            })
+
+    if not expanded:
+        return {"ok": False, "error": "No valid subject allocations found for the enabled sections."}
+
+    # Pre-check total section hours & staff capacity
+    sec_cap = {sec: sum(len(valid_pnums_for_day(d)) for d in active_days) for sec in target_secs}
+    sec_req = {sec: 0 for sec in target_secs}
+    staff_req = {}
+    for al in expanded:
+        sec_req[al["section"]] += al["weekly_hours"]
+        for sid in (al["staff_id"], al["staff2_id"]):
+            if sid:
+                staff_req[sid] = staff_req.get(sid, 0) + al["weekly_hours"]
+
+    for sec, req_h in sec_req.items():
+        if req_h > sec_cap[sec]:
+            return {"ok": False, "error": f"Section {sec} requests {req_h} hours/week, exceeding available {sec_cap[sec]} slots."}
+        if req_h == 0:
+            warnings.append(f"Section {sec} has 0 subject hours allocated.")
+
+    # Staff constraints lookup
+    st_constraints = {}
+    for sc in (gen_cfg.get("staff_constraints") or []):
+        sname = (sc.get("staff_name") or "").strip()
+        st = by_code.get(sname.upper()) or by_norm.get(_norm_staff_key(sname))
+        if st:
+            st_constraints[st["id"]] = {
+                "max_per_day": int(sc.get("max_per_day") or max_staff_per_day),
+                "unavailable": set(_parse_fixed_slots(sc.get("unavailable", ""), active_days, pnums)),
+            }
+
+    total_week_slots = sum(len(valid_pnums_for_day(d)) for d in active_days)
+    staff_name_map = {s["id"]: s["name"] for s in staff_list}
+    for sid, req_h in staff_req.items():
+        if req_h > total_week_slots:
+            return {"ok": False, "error": f"Staff '{staff_name_map.get(sid, sid)}' is assigned {req_h} hours/week, exceeding {total_week_slots} total weekly periods."}
+
+    # Initialize occupancy from non-target sections so cross-section clashes never happen
+    schedules = json.loads(json.dumps(tt.get("schedules") or {}))
+    for sec in target_secs:
+        schedules[sec] = {d: {} for d in active_days}
+
+    staff_busy = {}       # (staff_id, day, pnum) -> sec
+    staff_day_hrs = {}    # (staff_id, day) -> count
+    room_busy = {}        # (room_low, day, pnum) -> count
+    fixed_positions = set()  # (sec, day, pnum)
+
+    for sec, days_dict in schedules.items():
+        if sec in sec_info:
+            continue
+        sec_def_room = ((tt.get("meta") or {}).get(sec) or {}).get("room", "").strip().lower()
+        for day, pmap in (days_dict or {}).items():
+            for pnum, sl in (pmap or {}).items():
+                if not sl:
+                    continue
+                for sid in (sl.get("staff_id"), sl.get("staff2_id")):
+                    if sid:
+                        staff_busy[(sid, day, str(pnum))] = sec
+                        staff_day_hrs[(sid, day)] = staff_day_hrs.get((sid, day), 0) + 1
+                rm = (sl.get("room") or "").strip().lower()
+                if rm and rm != sec_def_room:
+                    room_busy[(rm, day, str(pnum))] = room_busy.get((rm, day, str(pnum)), 0) + 1
+
+    def staff_ids_of(task):
+        return [x for x in (task.get("staff_id"), task.get("staff2_id")) if x]
+
+    def can_place(sec, day, p_list, task, ignore_daily_cap=False):
+        day_valid = set(valid_pnums_for_day(day))
+        for p in p_list:
+            if p not in day_valid:
+                return False
+            if schedules[sec].get(day, {}).get(p):
+                return False
+            for sid in staff_ids_of(task):
+                if (sid, day, p) in staff_busy:
+                    return False
+                c = st_constraints.get(sid)
+                if c and (day, p) in c["unavailable"]:
+                    return False
+            if task.get("is_shared_room") and task.get("room"):
+                rm = task["room"].strip().lower()
+                if room_busy.get((rm, day, p), 0) >= task.get("room_capacity", 1):
+                    return False
+        if not ignore_daily_cap:
+            for sid in staff_ids_of(task):
+                cap = (st_constraints.get(sid) or {}).get("max_per_day", max_staff_per_day)
+                if staff_day_hrs.get((sid, day), 0) + len(p_list) > cap:
+                    return False
+        return True
+
+    def place_task(sec, day, p_list, task, is_fixed=False):
+        slot_obj = {
+            "subject_code": task["subject_code"],
+            "subject_name": task["subject_name"],
+            "staff_id": task["staff_id"],
+            "staff_name": task["staff_name"],
+            "staff2_id": task["staff2_id"],
+            "staff2_name": task["staff2_name"],
+            "slot_type": task["slot_type"],
+            "room": task["room"],
+        }
+        for p in p_list:
+            schedules[sec].setdefault(day, {})[p] = dict(slot_obj)
+            if is_fixed:
+                fixed_positions.add((sec, day, p))
+            for sid in staff_ids_of(task):
+                staff_busy[(sid, day, p)] = sec
+                staff_day_hrs[(sid, day)] = staff_day_hrs.get((sid, day), 0) + 1
+            if task.get("is_shared_room") and task.get("room"):
+                rm = task["room"].strip().lower()
+                room_busy[(rm, day, p)] = room_busy.get((rm, day, p), 0) + 1
+
+    def remove_single(sec, day, p):
+        sl = schedules[sec].get(day, {}).pop(p, None)
+        if not sl:
+            return None
+        for sid in (sl.get("staff_id"), sl.get("staff2_id")):
+            if sid:
+                staff_busy.pop((sid, day, p), None)
+                staff_day_hrs[(sid, day)] = max(0, staff_day_hrs.get((sid, day), 1) - 1)
+        sec_def_room = (sec_info[sec].get("room") or "").strip().lower()
+        rm = (sl.get("room") or "").strip().lower()
+        if rm and rm != sec_def_room:
+            room_busy[(rm, day, p)] = max(0, room_busy.get((rm, day, p), 1) - 1)
+        return sl
+
+    # Build task list (fixed -> blocks -> singles)
+    block_tasks = []
+    single_tasks = []
+    unplaced = []
+
+    for al in expanded:
+        fixed = list(al["fixed_slots"])
+        rem_hours = al["weekly_hours"]
+        # Place fixed slots first
+        for fday, fp in fixed:
+            if rem_hours <= 0:
+                break
+            if can_place(al["section"], fday, [fp], al, ignore_daily_cap=True):
+                place_task(al["section"], fday, [fp], al, is_fixed=True)
+                rem_hours -= 1
+            else:
+                warnings.append(f"Fixed slot {al['section']} {fday} P{fp} for {al['subject_code']} conflicted; will try auto-placing.")
+
+        if rem_hours <= 0:
+            continue
+        sizes = _parse_block_sizes(rem_hours, al["slot_type"], al["block_pattern"])
+        for sz in sizes:
+            if sz >= 2:
+                block_tasks.append((sz, al))
+            else:
+                single_tasks.append(al)
+
+    # Valid contiguous windows inside FN and AN (never cross Lunch)
+    def windows_for_size(sz, day):
+        vp = set(valid_pnums_for_day(day))
+        wins = []
+        for grp in (fn_pnums, an_pnums):
+            avail = [p for p in grp if p in vp]
+            for i in range(len(avail) - sz + 1):
+                w = avail[i : i + sz]
+                # Break falls between P2 and P3 in standard 4-FN layout
+                crosses_break = ("2" in w and "3" in w and grp is fn_pnums)
+                if sz == 2 and crosses_break and not allow_lab_across_break:
+                    continue
+                if sz == 3 and crosses_break and not allow_lab_across_break:
+                    continue
+                wins.append((crosses_break, w))
+        # Prefer windows that do not cross break
+        wins.sort(key=lambda x: x[0])
+        return [w for _, w in wins]
+
+    # Sort block tasks: MRV (larger size, shared room, dual staff, busier staff)
+    block_tasks.sort(
+        key=lambda item: (
+            -item[0],
+            -(1 if item[1]["is_shared_room"] else 0),
+            -(1 if item[1]["staff2_id"] else 0),
+            -max([staff_req.get(sid, 0) for sid in staff_ids_of(item[1])] or [0]),
+        )
+    )
+
+    # Track blocks per (sec, day) to spread labs nicely
+    sec_day_blocks = {(sec, d): 0 for sec in target_secs for d in active_days}
+
+    for sz, task in block_tasks:
+        sec = task["section"]
+        candidates = []
+        for day in active_days:
+            for w in windows_for_size(sz, day):
+                for ignore_cap in (False, True):
+                    if can_place(sec, day, w, task, ignore_daily_cap=ignore_cap):
+                        # Score lower = better
+                        same_code_day = sum(
+                            1 for sl in schedules[sec].get(day, {}).values()
+                            if sl.get("subject_code") == task["subject_code"]
+                        )
+                        crosses_brk = 1 if ("2" in w and "3" in w) else 0
+                        st_load = sum(staff_day_hrs.get((sid, day), 0) for sid in staff_ids_of(task))
+                        score = (
+                            100 * (1 if ignore_cap else 0)
+                            + 40 * same_code_day
+                            + 15 * sec_day_blocks[(sec, day)]
+                            + 5 * crosses_brk
+                            + st_load
+                            + rng.random() * 0.5
+                        )
+                        candidates.append((score, day, w))
+                        break
+        if candidates:
+            candidates.sort(key=lambda x: x[0])
+            _, best_day, best_w = candidates[0]
+            place_task(sec, best_day, best_w, task)
+            sec_day_blocks[(sec, best_day)] += 1
+        else:
+            unplaced.append({"section": sec, "subject_code": task["subject_code"], "hours": sz, "staff": task["staff_name"], "reason": f"No clash-free {sz}-period block available"})
+
+    # Sort single tasks by most constrained staff & highest weekly hours
+    single_tasks.sort(
+        key=lambda t: (
+            -max([staff_req.get(sid, 0) for sid in staff_ids_of(t)] or [0]),
+            -t["weekly_hours"],
+            t["section"],
+        )
+    )
+
+    def score_single_slot(sec, day, pnum, task, ignore_cap=False):
+        day_sched = schedules[sec].get(day, {})
+        same_sub_on_day = sum(1 for sl in day_sched.values() if sl.get("subject_code") == task["subject_code"])
+        pi = int(pnum)
+        adj_same = 0
+        for adj in (str(pi - 1), str(pi + 1)):
+            if adj in day_sched and day_sched[adj].get("subject_code") == task["subject_code"]:
+                adj_same += 1
+        st_load = sum(staff_day_hrs.get((sid, day), 0) for sid in staff_ids_of(task))
+        # Prefer FN for Theory, AN for General/Sports if free
+        sess_pref = 0
+        if task["slot_type"] == "General" and pnum in fn_pnums:
+            sess_pref = 2
+        elif task["slot_type"] == "Theory" and pnum in an_pnums:
+            sess_pref = 1
+        return (
+            100 * (1 if ignore_cap else 0)
+            + 50 * adj_same
+            + 20 * same_sub_on_day
+            + 3 * st_load
+            + sess_pref
+            + rng.random() * 0.5
+        )
+
+    def try_place_single(task):
+        sec = task["section"]
+        cands = []
+        for day in active_days:
+            for pnum in valid_pnums_for_day(day):
+                if can_place(sec, day, [pnum], task, ignore_daily_cap=False):
+                    cands.append((score_single_slot(sec, day, pnum, task, False), day, pnum))
+        if not cands:
+            for day in active_days:
+                for pnum in valid_pnums_for_day(day):
+                    if can_place(sec, day, [pnum], task, ignore_daily_cap=True):
+                        cands.append((score_single_slot(sec, day, pnum, task, True), day, pnum))
+        if cands:
+            cands.sort(key=lambda x: x[0])
+            _, d, p = cands[0]
+            place_task(sec, d, [p], task)
+            return True
+        return False
+
+    def try_swap_repair_single(task):
+        """Relocate an existing non-fixed single slot in the same section to free a slot for task."""
+        sec = task["section"]
+        for day in active_days:
+            for pnum in valid_pnums_for_day(day):
+                existing = schedules[sec].get(day, {}).get(pnum)
+                if not existing or (sec, day, pnum) in fixed_positions:
+                    continue
+                if existing.get("slot_type") == "Practical":
+                    continue
+                # Temporarily pop existing
+                saved = remove_single(sec, day, pnum)
+                if can_place(sec, day, [pnum], task, ignore_daily_cap=True):
+                    saved_task = {
+                        "section": sec,
+                        "subject_code": saved.get("subject_code", ""),
+                        "subject_name": saved.get("subject_name", ""),
+                        "slot_type": saved.get("slot_type", "Theory"),
+                        "staff_id": saved.get("staff_id", ""),
+                        "staff_name": saved.get("staff_name", ""),
+                        "staff2_id": saved.get("staff2_id", ""),
+                        "staff2_name": saved.get("staff2_name", ""),
+                        "room": saved.get("room", ""),
+                        "is_shared_room": bool((saved.get("room") or "").strip().lower() != (sec_info[sec].get("room") or "").strip().lower()),
+                        "room_capacity": 1,
+                    }
+                    # Find new home for saved_task
+                    moved = False
+                    for nday in active_days:
+                        for npnum in valid_pnums_for_day(nday):
+                            if (nday, npnum) == (day, pnum):
+                                continue
+                            if can_place(sec, nday, [npnum], saved_task, ignore_daily_cap=True):
+                                place_task(sec, nday, [npnum], saved_task)
+                                place_task(sec, day, [pnum], task)
+                                moved = True
+                                break
+                        if moved:
+                            break
+                    if moved:
+                        return True
+                # Restore saved if repair failed
+                for sid in (saved.get("staff_id"), saved.get("staff2_id")):
+                    if sid:
+                        staff_busy[(sid, day, pnum)] = sec
+                        staff_day_hrs[(sid, day)] = staff_day_hrs.get((sid, day), 0) + 1
+                sec_def_room = (sec_info[sec].get("room") or "").strip().lower()
+                rm = (saved.get("room") or "").strip().lower()
+                if rm and rm != sec_def_room:
+                    room_busy[(rm, day, pnum)] = room_busy.get((rm, day, pnum), 0) + 1
+                schedules[sec].setdefault(day, {})[pnum] = saved
+        return False
+
+    for task in single_tasks:
+        if not try_place_single(task):
+            if not try_swap_repair_single(task):
+                unplaced.append({
+                    "section": task["section"],
+                    "subject_code": task["subject_code"],
+                    "hours": 1,
+                    "staff": task["staff_name"],
+                    "reason": "Staff or room busy in all remaining free periods of this section",
+                })
+
+    # Update timetable meta and schedules
+    div_order = {"Theory": 0, "Practical": 1, "Tutorial": 2, "General": 3}
+    meta = dict(tt.get("meta") or {})
+    summary_by_section = {}
+    slots_placed = 0
+
+    for sec in target_secs:
+        sec_sched = schedules[sec]
+        sec_slots = sum(len(d) for d in sec_sched.values())
+        slots_placed += sec_slots
+        sec_allocs = [a for a in expanded if a["section"] == sec]
+        sec_allocs.sort(key=lambda a: (div_order.get(a["slot_type"], 9), a["subject_code"]))
+        sub_meta = []
+        for a in sec_allocs:
+            fac_str = ", ".join(x for x in (a["staff_name"], a["staff2_name"]) if x)
+            sub_meta.append({
+                "division": a["slot_type"],
+                "code": a["subject_code"],
+                "name": a["subject_name"],
+                "hours": str(a["weekly_hours"]),
+                "faculty": fac_str,
+                "department": a["department"],
+            })
+        s_cfg = sec_info[sec]
+        meta[sec] = {
+            "department": s_cfg.get("department") or _infer_dept_from_section(sec),
+            "semester": s_cfg.get("semester") or settings.get("semester", ""),
+            "academic_year": settings.get("academic_year", ""),
+            "room": s_cfg.get("room", ""),
+            "wef": settings.get("wef", ""),
+            "advisor1": s_cfg.get("advisor1", ""),
+            "advisor2": s_cfg.get("advisor2", ""),
+            "subjects": sub_meta,
+        }
+        summary_by_section[sec] = {
+            "slots_placed": sec_slots,
+            "capacity": sec_cap[sec],
+            "subjects_count": len(sub_meta),
+        }
+
+    # Build staff workload summary across ALL sections
+    workload = {}
+    for sec, days_dict in schedules.items():
+        for day, pmap in (days_dict or {}).items():
+            for pnum, sl in (pmap or {}).items():
+                if not sl:
+                    continue
+                for sid, sname in ((sl.get("staff_id"), sl.get("staff_name")), (sl.get("staff2_id"), sl.get("staff2_name"))):
+                    if sid or sname:
+                        key = sid or sname
+                        if key not in workload:
+                            workload[key] = {"staff_id": sid, "name": sname or staff_name_map.get(sid, sid), "hours": 0}
+                        workload[key]["hours"] += 1
+
+    tt["schedules"] = schedules
+    tt["meta"] = meta
+    tt["term_meta"] = {
+        "academic_year": settings.get("academic_year", ""),
+        "semester": settings.get("semester", ""),
+        "wef": settings.get("wef", ""),
+    }
+
+    return {
+        "ok": True,
+        "sections_generated": target_secs,
+        "slots_placed": slots_placed,
+        "unplaced": unplaced,
+        "warnings": warnings,
+        "summary_by_section": summary_by_section,
+        "staff_workload": sorted(workload.values(), key=lambda x: -x["hours"]),
+    }
+
+@app.route("/api/timetable/generator/config", methods=["GET"])
+@login_required
+def api_tt_gen_get():
+    return jsonify(get_tt_generator_config())
+
+@app.route("/api/timetable/generator/config", methods=["POST"])
+@login_required
+def api_tt_gen_save():
+    d = request.json or {}
+    cur = get_tt_generator_config()
+    if isinstance(d.get("settings"), dict):
+        cur["settings"].update(d["settings"])
+    if isinstance(d.get("sections"), list):
+        cur["sections"] = d["sections"]
+    if isinstance(d.get("allocations"), list):
+        cur["allocations"] = d["allocations"]
+    if isinstance(d.get("staff_constraints"), list):
+        cur["staff_constraints"] = d["staff_constraints"]
+    save_tt_generator_config(cur)
+    return jsonify({"ok": True, "config": cur})
+
+@app.route("/api/timetable/generator/template", methods=["GET"])
+@login_required
+def api_tt_gen_template():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    prefill = request.args.get("prefill", "0") == "1"
+    gen_cfg = get_tt_generator_config()
+    settings = gen_cfg["settings"]
+
+    wb = openpyxl.Workbook()
+    fill_hdr = PatternFill("solid", fgColor="16213E")
+    font_hdr = Font(bold=True, color="FFFFFF")
+
+    # Sheet 1: Settings
+    ws_set = wb.active
+    ws_set.title = "Settings"
+    ws_set.append(["Setting", "Value", "Notes"])
+    for c in ws_set[1]:
+        c.font = font_hdr; c.fill = fill_hdr
+    ws_set.append(["Academic Year", settings.get("academic_year", "2026-2027"), "e.g. 2026-2027"])
+    ws_set.append(["Semester", settings.get("semester", "II Semester"), "e.g. II Semester"])
+    ws_set.append(["w.e.f", settings.get("wef", ""), "e.g. 04.01.2027"])
+    ws_set.append(["Active Days", ",".join(settings.get("active_days") or TT_DAYS), "Comma-separated days"])
+    ws_set.append(["Saturday Max Period", settings.get("sat_max_period", 7), "7 for full day, 4 for half day"])
+    ws_set.append(["Max Staff Hours Per Day", settings.get("max_staff_hours_per_day", 5), "Soft daily limit per faculty"])
+    ws_set.append(["Allow Lab Across Break", "YES" if settings.get("allow_lab_across_break", True) else "NO", "YES allows P2-P4 3-hr FN lab"])
+    ws_set.column_dimensions["A"].width = 26
+    ws_set.column_dimensions["B"].width = 44
+    ws_set.column_dimensions["C"].width = 36
+
+    # Sheet 2: Sections
+    ws_sec = wb.create_sheet("Sections")
+    ws_sec.append(["Section", "Department", "Semester", "Room No", "Class Advisor 1", "Advisor 2", "Enabled (YES/NO)"])
+    for c in ws_sec[1]:
+        c.font = font_hdr; c.fill = fill_hdr
+    for s in gen_cfg["sections"]:
+        ws_sec.append([
+            s.get("section", ""),
+            s.get("department", ""),
+            s.get("semester", settings.get("semester", "")),
+            s.get("room", ""),
+            s.get("advisor1", ""),
+            s.get("advisor2", ""),
+            "YES" if s.get("enabled", True) else "NO",
+        ])
+    for i, w in enumerate([14, 14, 14, 12, 24, 24, 16], 1):
+        ws_sec.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # Sheet 3: Subjects_Faculty
+    ws_sub = wb.create_sheet("Subjects_Faculty")
+    ws_sub.append([
+        "Section (or ALL)", "Department", "Semester", "Subject Code", "Subject Name",
+        "Type (Theory/Practical/Tutorial/General)", "Weekly Hours", "Block Pattern (auto / 3 / 2+2)",
+        "Primary Staff Name or Code", "Primary Staff Dept", "2nd Staff Name (Combined Lab)",
+        "2nd Staff Dept", "Lab / Room Override", "Room Capacity", "Fixed Slots (e.g. Sat-7)"
+    ])
+    for c in ws_sub[1]:
+        c.font = font_hdr; c.fill = fill_hdr
+    if prefill and gen_cfg["allocations"]:
+        for a in gen_cfg["allocations"]:
+            ws_sub.append([
+                a.get("section", ""), a.get("department", ""), a.get("semester", ""),
+                a.get("subject_code", ""), a.get("subject_name", ""), a.get("slot_type", "Theory"),
+                a.get("weekly_hours", 1), a.get("block_pattern", "auto"),
+                a.get("staff_name", ""), a.get("staff_dept", ""),
+                a.get("staff2_name", ""), a.get("staff2_dept", ""),
+                a.get("room", ""), a.get("room_capacity", 1), a.get("fixed_slots", "")
+            ])
+    else:
+        ws_sub.append(["CSE-A", "CSE", "II Semester", "26MA201", "Transforms and Partial Differential Equations", "Theory", 4, "auto", "Mr. S. Arivumani", "S&H", "", "", "", 1, ""])
+        ws_sub.append(["CSE-A", "CSE", "II Semester", "26CS201", "Python Programming Laboratory", "Practical", 3, "3", "Mrs. Ramalakshmi.B", "CSE", "Mr. Murugan", "CSE", "CSE Lab 1", 1, ""])
+        ws_sub.append(["ALL", "S&H", "II Semester", "SPORTS", "Sports", "General", 1, "auto", "Mr. K. Kannan", "S&H", "", "", "Ground", 2, ""])
+    for i, w in enumerate([16, 14, 14, 16, 36, 20, 13, 18, 24, 16, 24, 14, 18, 14, 22], 1):
+        ws_sub.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="HIT_Timetable_Generator_Template.xlsx")
+
+@app.route("/api/timetable/generator/import-excel", methods=["POST"])
+@login_required
+def api_tt_gen_import_excel():
+    import openpyxl
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No Excel file uploaded"}), 400
+    try:
+        wb = openpyxl.load_workbook(f, data_only=True)
+    except Exception as e:
+        return jsonify({"error": f"Invalid Excel file: {e}"}), 400
+
+    cur = get_tt_generator_config()
+    settings = dict(cur["settings"])
+
+    # Parse Settings sheet if present
+    if "Settings" in wb.sheetnames:
+        ws = wb["Settings"]
+        for row in list(ws.iter_rows(values_only=True))[1:]:
+            if not row or not row[0]:
+                continue
+            k = str(row[0]).strip().lower()
+            v = str(row[1] or "").strip() if len(row) > 1 else ""
+            if "academic" in k and v:
+                settings["academic_year"] = v
+            elif "semester" in k and v:
+                settings["semester"] = v
+            elif "w.e.f" in k or "wef" in k:
+                settings["wef"] = v
+            elif "active days" in k and v:
+                days = [_canon_tt_day(x) for x in v.split(",")]
+                days = [d for d in days if d]
+                if days:
+                    settings["active_days"] = days
+            elif "saturday" in k and v.isdigit():
+                settings["sat_max_period"] = int(v)
+            elif "max staff" in k and v.isdigit():
+                settings["max_staff_hours_per_day"] = int(v)
+            elif "across break" in k:
+                settings["allow_lab_across_break"] = v.upper() in ("YES", "TRUE", "1")
+
+    # Parse Sections sheet if present
+    if "Sections" in wb.sheetnames:
+        ws = wb["Sections"]
+        secs = []
+        for row in list(ws.iter_rows(values_only=True))[1:]:
+            if not row or not row[0]:
+                continue
+            sec_name = str(row[0]).strip()
+            secs.append({
+                "section": sec_name,
+                "department": str(row[1] or "").strip() if len(row) > 1 else _infer_dept_from_section(sec_name),
+                "semester": str(row[2] or "").strip() if len(row) > 2 else settings["semester"],
+                "room": str(row[3] or "").strip() if len(row) > 3 else "",
+                "advisor1": str(row[4] or "").strip() if len(row) > 4 else "",
+                "advisor2": str(row[5] or "").strip() if len(row) > 5 else "",
+                "enabled": str(row[6] or "YES").strip().upper() not in ("NO", "FALSE", "0") if len(row) > 6 else True,
+            })
+        if secs:
+            cur["sections"] = secs
+
+    # Parse Subjects_Faculty (or active sheet if single-sheet upload)
+    sub_ws = wb["Subjects_Faculty"] if "Subjects_Faculty" in wb.sheetnames else wb.active
+    allocs = []
+    for row in list(sub_ws.iter_rows(values_only=True))[1:]:
+        if not row or not row[0]:
+            continue
+        sec_val = str(row[0] or "").strip()
+        code = str(row[3] or "").strip() if len(row) > 3 else ""
+        sname = str(row[4] or "").strip() if len(row) > 4 else ""
+        if not code and not sname:
+            continue
+        try:
+            wh = int(float(row[6])) if len(row) > 6 and row[6] is not None and str(row[6]).strip() else 1
+        except (ValueError, TypeError):
+            wh = 1
+        try:
+            cap = int(float(row[13])) if len(row) > 13 and row[13] is not None and str(row[13]).strip() else 1
+        except (ValueError, TypeError):
+            cap = 1
+        allocs.append({
+            "id": f"al_{uuid.uuid4().hex[:8]}",
+            "section": sec_val,
+            "department": str(row[1] or "").strip() if len(row) > 1 else "",
+            "semester": str(row[2] or "").strip() if len(row) > 2 else settings["semester"],
+            "subject_code": code,
+            "subject_name": sname or code,
+            "slot_type": str(row[5] or "Theory").strip().title() if len(row) > 5 else "Theory",
+            "weekly_hours": wh,
+            "block_pattern": str(row[7] or "auto").strip() if len(row) > 7 else "auto",
+            "staff_name": str(row[8] or "").strip() if len(row) > 8 else "",
+            "staff_dept": str(row[9] or "").strip() if len(row) > 9 else "",
+            "staff2_name": str(row[10] or "").strip() if len(row) > 10 else "",
+            "staff2_dept": str(row[11] or "").strip() if len(row) > 11 else "",
+            "room": str(row[12] or "").strip() if len(row) > 12 else "",
+            "room_capacity": max(1, cap),
+            "fixed_slots": str(row[14] or "").strip() if len(row) > 14 else "",
+        })
+    if allocs:
+        cur["allocations"] = allocs
+    cur["settings"] = settings
+    save_tt_generator_config(cur)
+    return jsonify({"ok": True, "allocations_count": len(allocs), "sections_count": len(cur["sections"]), "config": cur})
+
+@app.route("/api/timetable/generator/generate", methods=["POST"])
+@login_required
+def api_tt_gen_generate():
+    d = request.json or {}
+    gen_cfg = get_tt_generator_config()
+    if isinstance(d.get("settings"), dict):
+        gen_cfg["settings"].update(d["settings"])
+    if isinstance(d.get("sections"), list):
+        gen_cfg["sections"] = d["sections"]
+    if isinstance(d.get("allocations"), list):
+        gen_cfg["allocations"] = d["allocations"]
+    if isinstance(d.get("staff_constraints"), list):
+        gen_cfg["staff_constraints"] = d["staff_constraints"]
+
+    save_tt_generator_config(gen_cfg)
+
+    archived = None
+    if gen_cfg["settings"].get("archive_current", True):
+        archived = _archive_current_timetable()
+
+    tt = get_timetable()
+    staff_list = get_staff_list()
+    seed = d.get("seed")
+    res = _run_timetable_scheduler(gen_cfg, tt, staff_list, seed=seed)
+    if not res.get("ok"):
+        return jsonify(res), 400
+
+    # Ensure all generated sections are registered in config.sections
+    secs = get_sections()
+    for s in res["sections_generated"]:
+        if s not in secs:
+            secs.append(s)
+    save_sections(secs)
+    save_staff_list(staff_list)
+    save_timetable(tt)
+
+    # Optionally sync subject_groups.json so Attendance/Marks dropdowns match new semester subjects
+    if gen_cfg["settings"].get("sync_subject_groups"):
+        groups = get_subject_groups()
+        by_sec_subs = {}
+        for sec in res["sections_generated"]:
+            subs = (tt.get("meta") or {}).get(sec, {}).get("subjects") or []
+            seen_c = set()
+            clean_subs = []
+            for sb in subs:
+                c = sb.get("code", "").strip()
+                if c and c not in seen_c:
+                    seen_c.add(c)
+                    clean_subs.append({"code": c, "name": sb.get("name", c)})
+            by_sec_subs[sec] = clean_subs
+        # Group sections with identical subject lists
+        sig_groups = {}
+        for sec, slist in by_sec_subs.items():
+            sig = tuple((x["code"], x["name"]) for x in slist)
+            sig_groups.setdefault(sig, []).append(sec)
+        sem_lbl = gen_cfg["settings"].get("semester") or "Generated"
+        for sig, glist in sig_groups.items():
+            # Remove these sections from old groups
+            for g in groups:
+                g["sections"] = [x for x in g.get("sections", []) if x not in glist]
+            gname = f"{sem_lbl} - {', '.join(glist[:2])}" + (f" (+{len(glist)-2})" if len(glist) > 2 else "")
+            groups.append({
+                "id": uuid.uuid4().hex[:12],
+                "name": gname,
+                "sections": glist,
+                "subjects": [{"code": c, "name": n} for c, n in sig],
+            })
+        groups = [g for g in groups if g.get("sections")]
+        save_subject_groups(groups)
+
+    background_backup("timetable_auto_generated")
+    if archived:
+        res["archived_term"] = {"id": archived["id"], "label": archived["label"]}
+    return jsonify(res)
+
+@app.route("/api/timetable/terms", methods=["GET"])
+@login_required
+def api_tt_terms_list():
+    terms = get_tt_terms()
+    return jsonify([{
+        "id": t.get("id"),
+        "label": t.get("label"),
+        "academic_year": t.get("academic_year", ""),
+        "semester": t.get("semester", ""),
+        "wef": t.get("wef", ""),
+        "saved_at": t.get("saved_at", ""),
+        "sections_count": t.get("sections_count", 0),
+    } for t in terms])
+
+@app.route("/api/timetable/terms/save", methods=["POST"])
+@login_required
+def api_tt_terms_save():
+    d = request.json or {}
+    label = (d.get("label") or "").strip()
+    rec = _archive_current_timetable(label=label)
+    if not rec:
+        return jsonify({"error": "No active timetable slots to archive"}), 400
+    return jsonify({"ok": True, "term": {"id": rec["id"], "label": rec["label"], "saved_at": rec["saved_at"]}})
+
+@app.route("/api/timetable/terms/load", methods=["POST"])
+@login_required
+def api_tt_terms_load():
+    d = request.json or {}
+    tid = (d.get("id") or "").strip()
+    terms = get_tt_terms()
+    found = next((t for t in terms if t.get("id") == tid), None)
+    if not found or not isinstance(found.get("timetable"), dict):
+        return jsonify({"error": "Snapshot not found"}), 404
+    if d.get("archive_current", True):
+        _archive_current_timetable()
+    save_timetable(found["timetable"])
+    background_backup("timetable_term_restored")
+    return jsonify({"ok": True, "label": found.get("label", "")})
+
+@app.route("/api/timetable/terms/<tid>", methods=["DELETE"])
+@login_required
+def api_tt_terms_delete(tid):
+    terms = [t for t in get_tt_terms() if t.get("id") != tid]
+    save_tt_terms(terms)
+    return jsonify({"ok": True})
 
 
 # ══════════════════════════════════════════════════════════════════════════════
