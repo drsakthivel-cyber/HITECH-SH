@@ -111,6 +111,7 @@
         <input type="date" id="toDate">
       </div>
       <button id="loadBtn">Load Biodata</button>
+      <button id="singlePdfBtn" class="secondary" disabled>Download PDF</button>
       <button id="printBtn" class="secondary" disabled>Print</button>
     </div>
     <div class="muted" style="margin-top:8px;">Leave "Attendance From" blank to default to the last 180 days.</div>
@@ -217,6 +218,7 @@ async function loadBiodata() {
     const d = await api(url);
     render(d);
     $("sheetWrap").style.display = "block";
+    $("singlePdfBtn").disabled = false;
     $("printBtn").disabled = false;
     if (d.completeness < 100) {
       msg(`Profile is ${d.completeness}% complete — some fields below will show as "Not provided".`, "warn");
@@ -226,6 +228,7 @@ async function loadBiodata() {
     fitToPage();
   } catch (e) {
     $("sheetWrap").style.display = "none";
+    $("singlePdfBtn").disabled = true;
     $("printBtn").disabled = true;
     msg(e.message, "err");
   } finally {
@@ -322,9 +325,59 @@ function fitToPage() {
 window.addEventListener("beforeprint", fitToPage);
 window.addEventListener("resize", () => { if ($("sheetWrap").style.display !== "none") fitToPage(); });
 
+async function downloadPdfFromUrl(url, fallbackName, btnEl, msgFn) {
+  const prevText = btnEl.textContent;
+  btnEl.disabled = true;
+  btnEl.textContent = "Generating PDF...";
+  msgFn("Generating PDF, please wait...", "warn");
+  try {
+    const r = await fetch(url);
+    if (!r.ok) {
+      let errTxt = `Download failed (${r.status})`;
+      try {
+        const j = await r.json();
+        if (j && j.error) errTxt = j.error;
+      } catch (_) {}
+      throw new Error(errTxt);
+    }
+    const ctype = (r.headers.get("content-type") || "").toLowerCase();
+    if (!ctype.includes("pdf")) {
+      throw new Error("Server did not return a valid PDF.");
+    }
+    const blob = await r.blob();
+    let filename = fallbackName;
+    const cd = r.headers.get("content-disposition") || "";
+    const m = cd.match(/filename\*?=(?:UTF-8''|"?)([^";\n]+)"?/i);
+    if (m && m[1]) filename = decodeURIComponent(m[1].trim());
+
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 15000);
+    msgFn(`Downloaded ${filename}`, "ok");
+  } catch (e) {
+    msgFn(e.message || "PDF download failed.", "err");
+  } finally {
+    btnEl.disabled = false;
+    btnEl.textContent = prevText;
+  }
+}
+
 $("loadBtn").addEventListener("click", loadBiodata);
 $("rollInput").addEventListener("keydown", e => { if (e.key === "Enter") loadBiodata(); });
 $("printBtn").addEventListener("click", () => window.print());
+$("singlePdfBtn").addEventListener("click", () => {
+  const roll = $("rollInput").value.trim();
+  if (!roll) { msg("Enter a register number first.", "err"); return; }
+  let url = `/api/student-profile/biodata/pdf?roll=${encodeURIComponent(roll)}`;
+  if ($("fromDate").value) url += `&from=${encodeURIComponent($("fromDate").value)}`;
+  if ($("toDate").value) url += `&to=${encodeURIComponent($("toDate").value)}`;
+  downloadPdfFromUrl(url, `HIT_Biodata_${roll}.pdf`, $("singlePdfBtn"), msg);
+});
 
 function msgBulk(text, cls) { $("bulkMsg").innerHTML = text ? `<div class="msg ${cls}" style="margin-top:10px;">${text}</div>` : ""; }
 
@@ -338,9 +391,10 @@ $("bulkDownloadBtn").addEventListener("click", () => {
   if (!section && !branch) { msgBulk("Pick a section or a branch first.", "err"); return; }
   let url = "/api/student-profile/biodata/bulk-pdf?";
   url += section ? `section=${encodeURIComponent(section)}` : `branch=${encodeURIComponent(branch)}`;
-  if ($("bulkFromDate").value) url += `&from=${$("bulkFromDate").value}`;
-  if ($("bulkToDate").value) url += `&to=${$("bulkToDate").value}`;
-  window.location = url;
+  if ($("bulkFromDate").value) url += `&from=${encodeURIComponent($("bulkFromDate").value)}`;
+  if ($("bulkToDate").value) url += `&to=${encodeURIComponent($("bulkToDate").value)}`;
+  const scope = section || branch;
+  downloadPdfFromUrl(url, `HIT_Biodata_${scope}.pdf`, $("bulkDownloadBtn"), msgBulk);
 });
 
 (async function init() {

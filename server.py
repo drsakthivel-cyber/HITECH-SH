@@ -4923,52 +4923,128 @@ def profile_biodata():
         "attendance": attendance,
     })
 
-@app.route("/api/student-profile/biodata/bulk-pdf")
-@admin_required
-def profile_biodata_bulk_pdf():
-    """One combined PDF — every student in a section (or a whole branch) laid
-    out exactly like the single-student biodata report, one A4 page each,
-    ready to print or archive. Reflects whatever fields are currently
-    configured in Manage Fields, and whatever data is filled in."""
+def _pdf_text(v):
+    from xml.sax.saxutils import escape as xml_escape
+    if v is None:
+        return ""
+    return xml_escape(str(v).strip())
+
+def _safe_rl_image(img_bytes, width, height):
+    """Convert raw image bytes to a ReportLab Image safely (handles RGBA/WEBP/EXIF/corrupt files)."""
+    if not img_bytes:
+        return None
+    from reportlab.platypus import Image as RLImage
+    try:
+        from PIL import Image as PILImage, ImageOps
+        im = PILImage.open(io.BytesIO(img_bytes))
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+            bg = PILImage.new("RGB", im.size, (255, 255, 255))
+            rgba = im.convert("RGBA")
+            bg.paste(rgba, mask=rgba.split()[3])
+            im = bg
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        out = io.BytesIO()
+        im.save(out, format="JPEG", quality=88)
+        out.seek(0)
+        return RLImage(out, width=width, height=height, kind="proportional")
+    except Exception:
+        try:
+            return RLImage(io.BytesIO(img_bytes), width=width, height=height, kind="proportional")
+        except Exception:
+            return None
+
+def _batch_student_attendance_summary(students, from_dt, to_dt):
+    """Compute per-student day-based attendance summary in one pass per section
+    using existing attendance keys only, matching compute_student_report()."""
+    by_sec = {}
+    for s in students:
+        by_sec.setdefault(s.get("section", ""), []).append(s)
+    summaries = {}
+    for sec, sec_students in by_sec.items():
+        prefix = f"attendance/{safe(sec)}_"
+        keys = set(db_list_keys(prefix))
+        # Map date -> {"FN": key, "AN": key} within [from_dt, to_dt]
+        by_date = {}
+        pat = re.compile(rf"^{re.escape(prefix)}(\d{{4}}-\d{{2}}-\d{{2}})_(FN|AN)\.json$")
+        for k in keys:
+            m = pat.match(k)
+            if not m:
+                continue
+            dt_s, sess_s = m.group(1), m.group(2)
+            if from_dt <= dt_s <= to_dt:
+                by_date.setdefault(dt_s, {})[sess_s] = k
+
+        tally = {s["id"]: {"days_present": 0, "days_total": 0} for s in sec_students}
+        working_days = 0
+        for dt_s in sorted(by_date.keys())[:366]:
+            day_keys = by_date[dt_s]
+            fn_data = db_get(day_keys["FN"], {}) if "FN" in day_keys else {}
+            an_data = db_get(day_keys["AN"], {}) if "AN" in day_keys else {}
+            if not isinstance(fn_data, dict):
+                fn_data = {}
+            if not isinstance(an_data, dict):
+                an_data = {}
+            if not fn_data and not an_data:
+                continue
+            # Only count working day per student if at least one student in sec had P/A,
+            # matching compute_student_report's per-student working_days check.
+            for s in sec_students:
+                sid = s["id"]
+                fv = fn_data.get(sid)
+                av = an_data.get(sid)
+                if fv not in ("P", "A") and av not in ("P", "A"):
+                    continue
+                t = tally[sid]
+                t.setdefault("working_days", 0)
+                t["working_days"] += 1
+                t["days_total"] += 1
+                if fv == "P" and av == "P":
+                    t["days_present"] += 1
+
+        for s in sec_students:
+            sid = s["id"]
+            t = tally[sid]
+            dtot = t["days_total"]
+            dp = t["days_present"]
+            summaries[sid] = {
+                "from": from_dt,
+                "to": to_dt,
+                "working_days": t.get("working_days", 0),
+                "days_present": dp,
+                "days_total": dtot,
+                "day_pct": round(dp / dtot * 100, 1) if dtot else None,
+            }
+    return summaries
+
+def _build_biodata_pdf_response(students, scope_label, from_dt, to_dt):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.lib import colors
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage, PageBreak
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.enums import TA_CENTER
-
-    section = request.args.get("section", "").strip()
-    branch = request.args.get("branch", "").strip()
-    if not section and not branch:
-        return jsonify({"error": "Provide a section or a branch."}), 400
-
-    students = load_json(STUDENTS_FILE, [])
-    if section:
-        students = [s for s in students if s["section"] == section]
-        scope_label = section
-    else:
-        students = [s for s in students if section_branch(s["section"]) == branch]
-        scope_label = branch
-    if not students:
-        return jsonify({"error": f"No students found for '{scope_label}'."}), 404
-    students.sort(key=lambda s: (s["section"], s["roll"]))
 
     cfg = get_config()
     fields = get_profile_fields()
     profiles = load_json(PROFILES_FILE, {})
+    att_summaries = _batch_student_attendance_summary(students, from_dt, to_dt)
 
-    to_dt = request.args.get("to", "").strip() or today()
-    from_dt = request.args.get("from", "").strip()
-    if not from_dt:
-        from_dt = (datetime.date.fromisoformat(to_dt) - datetime.timedelta(days=180)).isoformat()
+    # Index all student photo keys once instead of querying per student
+    photo_key_by_sid = {}
+    for pk in blob_list("student_photos/"):
+        # key format: student_photos/{sid}.{ext}
+        rest = pk[len("student_photos/"):]
+        sid_part = rest.split(".", 1)[0]
+        if sid_part and sid_part not in photo_key_by_sid:
+            photo_key_by_sid[sid_part] = pk
 
     NAVY = colors.HexColor("#16213E")
     GOLD = colors.HexColor("#C9A24B")
     GREY = colors.HexColor("#6B7280")
     BORDER = colors.HexColor("#E3E1DA")
 
-    # Page geometry: generous left margin for binding/punch holes, larger fonts
-    # throughout so the page reads comfortably rather than looking crammed in.
     LEFT_MARGIN = 26 * mm    # binding side
     RIGHT_MARGIN = 14 * mm
     TOP_MARGIN = 16 * mm
@@ -4992,23 +5068,30 @@ def profile_biodata_bulk_pdf():
     logo_left_bytes = logo_right_bytes = None
     ll = blob_list("logos/logo_left.")
     if ll:
-        logo_left_bytes, _ = blob_get(ll[0])
+        got = blob_get(ll[0])
+        if got:
+            logo_left_bytes = got[0]
     lr = blob_list("logos/logo_right.")
     if lr:
-        logo_right_bytes, _ = blob_get(lr[0])
+        got = blob_get(lr[0])
+        if got:
+            logo_right_bytes = got[0]
 
     def val_paragraph(v):
-        return Paragraph(v, val_style) if v else Paragraph("Not provided", empty_style)
+        txt = _pdf_text(v)
+        return Paragraph(txt, val_style) if txt else Paragraph("Not provided", empty_style)
 
     story = []
     for idx, s in enumerate(students):
         prof = profiles.get(s["id"], {})
-        has_photo = _has_photo(s["id"])
+        if not isinstance(prof, dict):
+            prof = {}
 
         # ── letterhead ──
-        logo_l = RLImage(io.BytesIO(logo_left_bytes), width=15 * mm, height=15 * mm) if logo_left_bytes else Paragraph("", sub_style)
-        logo_r = RLImage(io.BytesIO(logo_right_bytes), width=15 * mm, height=15 * mm) if logo_right_bytes else Paragraph("", sub_style)
-        title_block = [Paragraph(cfg.get("college_name", "HINDUSTHAN INSTITUTE OF TECHNOLOGY").upper(), college_style),
+        logo_l = _safe_rl_image(logo_left_bytes, 15 * mm, 15 * mm) or Paragraph("", sub_style)
+        logo_r = _safe_rl_image(logo_right_bytes, 15 * mm, 15 * mm) or Paragraph("", sub_style)
+        college_title = _pdf_text(cfg.get("college_name", "HINDUSTHAN INSTITUTE OF TECHNOLOGY")).upper()
+        title_block = [Paragraph(college_title, college_style),
                         Paragraph("Coimbatore", sub_style),
                         Paragraph("STUDENT BIODATA", doctitle_style)]
         head_table = Table([[logo_l, title_block, logo_r]], colWidths=[20 * mm, CONTENT_WIDTH - 40 * mm, 20 * mm])
@@ -5021,15 +5104,17 @@ def profile_biodata_bulk_pdf():
         story.append(Spacer(1, 6))
 
         # ── name/roll/section on the left, photo top-right ──
-        name_val = find_profile_value(prof, ID_CARD_FIELD_CANDIDATES["name"]) or s["name"]
-        id_block = [Paragraph(name_val, name_style),
-                    Paragraph(f"Register No: {s['roll']}", roll_style),
-                    Paragraph(f"{s['section']}", tag_style)]
-        if has_photo:
-            pk = blob_list(f"student_photos/{s['id']}.")
-            content, _ = blob_get(pk[0])
-            photo_flowable = RLImage(io.BytesIO(content), width=28 * mm, height=35 * mm)
-        else:
+        name_val = find_profile_value(prof, ID_CARD_FIELD_CANDIDATES["name"]) or s.get("name", "")
+        id_block = [Paragraph(_pdf_text(name_val), name_style),
+                    Paragraph(f"Register No: {_pdf_text(s.get('roll', ''))}", roll_style),
+                    Paragraph(_pdf_text(s.get("section", "")), tag_style)]
+        photo_flowable = None
+        pk = photo_key_by_sid.get(s["id"])
+        if pk:
+            got = blob_get(pk)
+            if got:
+                photo_flowable = _safe_rl_image(got[0], 28 * mm, 35 * mm)
+        if photo_flowable is None:
             photo_flowable = Paragraph("No Photo", sub_style)
         top_table = Table([[id_block, photo_flowable]], colWidths=[CONTENT_WIDTH - 30 * mm, 30 * mm])
         top_table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
@@ -5047,16 +5132,16 @@ def profile_biodata_bulk_pdf():
 
         for g in groups_order:
             gfields = by_group[g]
-            addr_fields = [f for f in gfields if f["kind"] == "addr20"]
-            other_fields = [f for f in gfields if f["kind"] != "addr20"]
-            story.append(Paragraph(g.upper(), group_h_style))
+            addr_fields = [f for f in gfields if f.get("kind") == "addr20"]
+            other_fields = [f for f in gfields if f.get("kind") != "addr20"]
+            story.append(Paragraph(_pdf_text(g).upper(), group_h_style))
             if other_fields:
                 rows = []
                 for i in range(0, len(other_fields), 2):
                     pair = other_fields[i:i + 2]
                     row = []
                     for f in pair:
-                        row.append(Paragraph(f["label"], label_style))
+                        row.append(Paragraph(_pdf_text(f.get("label", "")), label_style))
                         row.append(val_paragraph(prof.get(f["key"], "")))
                     if len(pair) == 1:
                         row += [Paragraph("", label_style), Paragraph("", val_style)]
@@ -5072,12 +5157,12 @@ def profile_biodata_bulk_pdf():
                 ]))
                 story.append(t)
             if addr_fields:
-                lines = [prof.get(f["key"]) for f in addr_fields if prof.get(f["key"])]
+                lines = [_pdf_text(prof.get(f["key"])) for f in addr_fields if _pdf_text(prof.get(f["key"]))]
                 story.append(Paragraph(", ".join(lines) if lines else "Not provided", addr_style if lines else empty_style))
             story.append(Spacer(1, 1))
 
         # ── attendance summary — deliberately near the bottom, after everything else ──
-        rpt = compute_student_report(s["id"], from_dt, to_dt)
+        rpt = att_summaries.get(s["id"])
         story.append(Paragraph("ATTENDANCE SUMMARY", group_h_style))
         if rpt and rpt.get("working_days"):
             pct = rpt["day_pct"] or 0
@@ -5086,7 +5171,7 @@ def profile_biodata_bulk_pdf():
                 Paragraph(f"<b>{rpt['days_total']}</b><br/><font size=8 color='#6B7280'>TOTAL DAYS</font>", val_style),
                 Paragraph(f"<b>{rpt['days_present']}</b><br/><font size=8 color='#6B7280'>PRESENT</font>", val_style),
                 Paragraph(f"<b><font color='{pct_color}'>{rpt['day_pct']}%</font></b><br/><font size=8 color='#6B7280'>ATTENDANCE</font>", val_style),
-                Paragraph(f"<b>{rpt['from']} to {rpt['to']}</b><br/><font size=8 color='#6B7280'>AS ON DATE</font>", val_style),
+                Paragraph(f"<b>{_pdf_text(rpt['from'])} to {_pdf_text(rpt['to'])}</b><br/><font size=8 color='#6B7280'>AS ON DATE</font>", val_style),
             ]]
             col_a = CONTENT_WIDTH * 0.18
             col_b = CONTENT_WIDTH * (1 - 0.18 * 3)
@@ -5116,8 +5201,64 @@ def profile_biodata_bulk_pdf():
                              leftMargin=LEFT_MARGIN, rightMargin=RIGHT_MARGIN)
     doc.build(story)
     buf.seek(0)
-    fname = f"HIT_Biodata_Bulk_{safe(scope_label)}.pdf"
+    fname = f"HIT_Biodata_{safe(scope_label)}.pdf"
     return send_file(buf, mimetype="application/pdf", as_attachment=True, download_name=fname)
+
+def _resolve_pdf_dates():
+    to_dt = request.args.get("to", "").strip() or today()
+    try:
+        to_parsed = datetime.date.fromisoformat(to_dt)
+    except ValueError:
+        to_dt = today()
+        to_parsed = datetime.date.fromisoformat(to_dt)
+    from_dt = request.args.get("from", "").strip()
+    if from_dt:
+        try:
+            datetime.date.fromisoformat(from_dt)
+        except ValueError:
+            from_dt = ""
+    if not from_dt:
+        from_dt = (to_parsed - datetime.timedelta(days=180)).isoformat()
+    return from_dt, to_dt
+
+@app.route("/api/student-profile/biodata/pdf")
+@login_required
+def profile_biodata_single_pdf():
+    roll = request.args.get("roll", "").strip()
+    if not roll:
+        return jsonify({"error": "Enter a register number."}), 400
+    students = load_json(STUDENTS_FILE, [])
+    match = next((s for s in students if str(s.get("roll", "")).strip().lower() == roll.lower()), None)
+    if not match:
+        return jsonify({"error": f"No student found with register number '{roll}'."}), 404
+    from_dt, to_dt = _resolve_pdf_dates()
+    return _build_biodata_pdf_response([match], match.get("roll") or roll, from_dt, to_dt)
+
+@app.route("/api/student-profile/biodata/bulk-pdf")
+@admin_required
+def profile_biodata_bulk_pdf():
+    """One combined PDF — every student in a section (or a whole branch) laid
+    out exactly like the single-student biodata report, one A4 page each,
+    ready to print or archive. Reflects whatever fields are currently
+    configured in Manage Fields, and whatever data is filled in."""
+    section = request.args.get("section", "").strip()
+    branch = request.args.get("branch", "").strip()
+    if not section and not branch:
+        return jsonify({"error": "Provide a section or a branch."}), 400
+
+    students = load_json(STUDENTS_FILE, [])
+    if section:
+        students = [s for s in students if s.get("section") == section]
+        scope_label = section
+    else:
+        students = [s for s in students if section_branch(s.get("section", "")) == branch]
+        scope_label = branch
+    if not students:
+        return jsonify({"error": f"No students found for '{scope_label}'."}), 404
+    students.sort(key=lambda s: (s.get("section", ""), s.get("roll", "")))
+
+    from_dt, to_dt = _resolve_pdf_dates()
+    return _build_biodata_pdf_response(students, scope_label, from_dt, to_dt)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # ID CARD EXPORT (branch-wise, from Student Profiles)
